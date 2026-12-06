@@ -83,7 +83,9 @@ async function send(route, extra = {}) {
       message(failed ? 'Saved, but a connection did not work. See above.' : 'Saved.', failed);
     } else {
       message(
-        failed ? 'Not saved. A connection did not work. See above.' : 'Works. Press Save to keep it.',
+        failed
+          ? 'Not saved. A connection did not work. See above.'
+          : 'Works. Press Save to keep it.',
         failed,
       );
     }
