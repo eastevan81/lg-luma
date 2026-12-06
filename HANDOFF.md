@@ -48,7 +48,7 @@ rotation button but not re-run yet.
 
 CI (GitHub Actions, run by hand on `dev-3.15`) passed: lint, unit tests, all six smoke
 suites and the verified ARM IPK. That IPK and feed were copied into `repo/` and `main` was
-fast-forwarded, so the in-app updater and Homebrew feed now offer 3.15.3 (the newest published). 3.15.1 fixed the
+fast-forwarded, so the in-app updater and Homebrew feed now offer 3.16.0. 3.15.1 fixed the
 Phone setup and Delete all data dialogs (3.15.0 drew neither). 3.15.2 adds: WebDAV subfolder
 scan, Settings › Backgrounds › NAS pictures (folder browser, tick folders or pictures, all
 pictures view, cached thumbnails), and on the phone page show/hide for secrets plus a Test
@@ -58,7 +58,7 @@ browser and that Rude works once a weather location is set (headline styles need
 Picture fit (Fill, Fit, Stretch; NAS pictures) and Dimming (0 to 100 % of the gradient; between
 the ends the plain and shaded pictures are both drawn).
 
-3.16.0 (built locally, **not pushed, not TV-tested**):
+3.16.0 (published to the feed, CI passed, **not TV-tested**):
 
 - Home dock: favorites only (no filler app), centred, 35 px above the bottom, no drawer row peek.
   Switched-on inputs (plugged in and sending a picture) follow as tiles after a divider; with
@@ -79,8 +79,8 @@ the ends the plain and shaded pictures are both drawn).
 
 ## Still to do
 
-1. Ask the owner, then push `dev-3.15`, run CI and publish 3.16.0 to `repo/` on `main`.
-2. Test 3.16.0 on the TV, especially 4K, videos and input tiles.
+1. Test 3.16.0 on the TV, especially 4K, videos and input tiles.
+2. Ask the owner before any further push, CI run or publish.
 
 ## Building without nix (what worked in a sandbox without static.rust-lang.org)
 
