@@ -77,7 +77,7 @@ the ends the plain and shaded pictures are both drawn).
 - Naughty lines rewritten (99, flirty, not sexual). Six new input icons: AV receiver, speaker,
   soundbar, headphones, set-top box, projector.
 
-3.16.1 (built locally, unit tests pass; **not yet pushed, CI not run, not TV-tested**):
+3.16.1 (published to the feed, CI run 16 passed, **not TV-tested**):
 
 - Installed title is now LumaEast (app ID unchanged).
 - Home clip reaches the top of the screen, so the greeting and its glow are not cut off. Glow and
