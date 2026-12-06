@@ -48,15 +48,19 @@ rotation button but not re-run yet.
 
 CI (GitHub Actions, run by hand on `dev-3.15`) passed: lint, unit tests, all six smoke
 suites and the verified ARM IPK. That IPK and feed were copied into `repo/` and `main` was
-fast-forwarded, so the in-app updater and Homebrew feed now offer 3.15.2. 3.15.1 fixed the
+fast-forwarded, so the in-app updater and Homebrew feed now offer 3.15.3. 3.15.1 fixed the
 Phone setup and Delete all data dialogs (3.15.0 drew neither). 3.15.2 adds: WebDAV subfolder
 scan, Settings › Backgrounds › NAS pictures (folder browser, tick folders or pictures, all
 pictures view, cached thumbnails), and on the phone page show/hide for secrets plus a Test
-button and a ✓/✗ check after Save. Still **not TV-tested**.
+button and a ✓/✗ check after Save. The owner confirmed on the TV that NAS pictures show in the
+browser and that Rude works once a weather location is set (headline styles need one).
+3.15.3 adds greeting styles Nice, Naughty and Random, and on the Backgrounds page Next picture,
+Picture fit (Fill, Fit, Stretch; NAS pictures) and Dimming (0 to 100 % of the gradient; between
+the ends the plain and shaded pictures are both drawn). 3.15.3 is **not TV-tested**.
 
 ## Still to do
 
-1. Test 3.15.2 on the TV; fix on `dev-3.15`, rebuild with CI (Actions › CI › Run workflow),
+1. Test 3.15.3 on the TV; fix on `dev-3.15`, rebuild with CI (Actions › CI › Run workflow),
    copy the `luma-release` files into `repo/` and push `main` again.
 2. Not done: NAS videos.
 
