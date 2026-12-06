@@ -752,7 +752,7 @@ try {
   const greetingPage = `${widgetsPage},down,enter,enter`;
   const greetingConfig = await scenario('widget-configure', greetingPage);
   assert.equal(greetingConfig.subpage, 'Greeting');
-  assert.equal(greetingConfig.focus, 'DateToggle');
+  assert.equal(greetingConfig.focus, 'GreetingStyle');
   assert.ok(!greetingConfig.ui_text.includes('Show widget'));
   const positioned = await scenario(
     'widget-position-setting',
@@ -788,7 +788,7 @@ try {
   assert.ok(!overnight.ui_text.includes('One more moment.'));
   const personalized = await scenario(
     'greeting-personalized',
-    `${greetingPage},down,down,enter,type:Ana,back,home`,
+    `${greetingPage},down,down,down,enter,type:Ana,back,home`,
     ['--time', '2026-10-22T02:00:00+02:00'],
   );
   assert.equal(personalized.preferences.greeting_name, 'Ana');
@@ -804,7 +804,7 @@ try {
   assert.ok(greetingOptions.ui_text.includes('Ana'));
   const clearedGreeting = await scenario(
     'greeting-cleared',
-    `${greetingPage},down,down,down,enter,home`,
+    `${greetingPage},down,down,down,down,enter,home`,
     ['--time', '2026-10-22T09:00:00+02:00'],
   );
   assert.equal(clearedGreeting.preferences.greeting_name, '');
