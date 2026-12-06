@@ -381,7 +381,7 @@ mod tests {
         assert_eq!(next.home_assistant.url, "http://192.168.1.5:8123");
         assert_eq!(next.home_assistant.token, "secret");
         assert_eq!(next.webdav.password, "pw");
-        assert!(listing(&next).to_string().find("secret").is_none());
+        assert!(!listing(&next).to_string().contains("secret"));
         let cleared = apply(
             &current,
             &Form {
