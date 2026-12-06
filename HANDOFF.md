@@ -46,9 +46,9 @@ rotation button but not re-run yet.
 
 ## Status (2026-12-06)
 
-CI (GitHub Actions, run by hand on `dev-3.15`, run 3) passed: lint, unit tests, all six smoke
+CI (GitHub Actions, run by hand on `dev-3.15`) passed: lint, unit tests, all six smoke
 suites and the verified ARM IPK. That IPK and feed were copied into `repo/` and `main` was
-fast-forwarded, so the in-app updater and Homebrew feed now offer 3.15.0. Still **not TV-tested**.
+fast-forwarded, so the in-app updater and Homebrew feed now offer 3.15.1 (3.15.0 drew no Phone setup or Delete all data dialog). Still **not TV-tested**.
 
 ## Still to do
 

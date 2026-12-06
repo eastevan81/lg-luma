@@ -14,18 +14,18 @@
       "iconUri": "https://raw.githubusercontent.com/eastevan81/lg-luma/main/repo/app-icon-large.png",
       "manifest": {
         "id": "com.east.luma",
-        "version": "3.15.0",
+        "version": "3.15.1",
         "type": "native",
         "title": "Luma Custom",
         "appDescription": "A remote-first native webOS launcher.",
         "iconUri": "https://raw.githubusercontent.com/eastevan81/lg-luma/main/repo/app-icon-large.png",
         "sourceUrl": "https://github.com/eastevan81/lg-luma",
         "rootRequired": true,
-        "ipkUrl": "https://raw.githubusercontent.com/eastevan81/lg-luma/main/repo/com.east.luma_3.15.0_arm.ipk",
+        "ipkUrl": "https://raw.githubusercontent.com/eastevan81/lg-luma/main/repo/com.east.luma_3.15.1_arm.ipk",
         "ipkHash": {
-          "sha256": "2edff15a13e3c8eb64cb3dc77c4dac4aa1fbf6081e185a88abc75d8f9010ceff"
+          "sha256": "896a9635baae9f2d64265b3dcf210310eae861429f56e2adadda95f12bfe35d6"
         },
-        "ipkSize": 25377226
+        "ipkSize": 25377640
       }
     }
   ]
