@@ -178,7 +178,7 @@ No custom repository needs to be added manually.
 On your computer, replace `TV_IP`:
 
 ```sh
-scp -O dist/com.ecklf.luma_3.14.0_arm.ipk root@TV_IP:/tmp/luma.ipk
+scp -O dist/com.east.luma_3.14.0_arm.ipk root@TV_IP:/tmp/luma.ipk
 ssh root@TV_IP
 ```
 
@@ -186,7 +186,7 @@ In the TV's root shell:
 
 ```sh
 luna-send -i luna://com.webos.appInstallService/dev/install \
-  '{"id":"com.ecklf.luma","ipkUrl":"/tmp/luma.ipk","subscribe":true}'
+  '{"id":"com.east.luma","ipkUrl":"/tmp/luma.ipk","subscribe":true}'
 ```
 
 ## Replacing LG Home
@@ -223,14 +223,14 @@ other Home replacement, then run in the TV's root SSH shell:
 If you enabled Lumas autostart method earlier, disable it first:
 
 ```sh
-APP=/media/developer/apps/usr/palm/applications/com.ecklf.luma
+APP=/media/developer/apps/usr/palm/applications/com.east.luma
 sh "$APP/autostart.sh" disable
 ```
 
 To enable the takeover run:
 
 ```sh
-APP=/media/developer/apps/usr/palm/applications/com.ecklf.luma
+APP=/media/developer/apps/usr/palm/applications/com.east.luma
 sh "$APP/home.sh" enable
 ```
 
@@ -292,7 +292,7 @@ LG Home's original files remain underneath, using the same approach as
 Open Luma 25 seconds after a full cold boot. Run in the TV's root SSH shell:
 
 ```sh
-sh /media/developer/apps/usr/palm/applications/com.ecklf.luma/autostart.sh enable
+sh /media/developer/apps/usr/palm/applications/com.east.luma/autostart.sh enable
 ```
 
 Use this when takeover is disabled. It launches Luma as a regular app and does not remap the Home button.
@@ -300,7 +300,7 @@ Use this when takeover is disabled. It launches Luma as a regular app and does n
 Disable before enabling takeover or uninstalling Luma:
 
 ```sh
-sh /media/developer/apps/usr/palm/applications/com.ecklf.luma/autostart.sh disable
+sh /media/developer/apps/usr/palm/applications/com.east.luma/autostart.sh disable
 ```
 
 ### Optional power-on and Back/Exit policy (webOS 5/6)
@@ -329,7 +329,7 @@ EIM's `appId` as their migration fallback.
 You can use [LG Input Hook](https://repo.webosbrew.org/apps/org.webosbrew.inputhook/), configure an Execute action with this one-line command:
 
 ```sh
-/usr/bin/luna-send -n 1 -w 5000 luna://com.webos.service.applicationmanager/launch '{"id":"com.ecklf.luma"}'
+/usr/bin/luna-send -n 1 -w 5000 luna://com.webos.service.applicationmanager/launch '{"id":"com.east.luma"}'
 ```
 
 Test on a spare button first. Disable the mapping in Input Hook to restore normal Home behavior.
@@ -366,7 +366,7 @@ checksum-pinned SDL-webOS library; both downloads are cached under `.build/`.
 Output:
 
 ```text
-dist/com.ecklf.luma_3.14.0_arm.ipk
+dist/com.east.luma_3.14.0_arm.ipk
 dist/sha256sums
 dist/repo.json
 dist/app-icon-large.png
@@ -376,7 +376,7 @@ Open [webOS Dev Manager](https://github.com/webosbrew/dev-manager-desktop), conn
 IP on port **22** as **root**, and install the IPK. Open **Luma** from the TV menu. Homebrew
 Channel must be elevated; on webOS 26 use **0.8.0-rc1 or newer** for its `lunabus.query` mapping.
 
-The native package uses **`com.ecklf.luma`**. Preferences are stored in local JSON files
+The native package uses **`com.east.luma`**. Preferences are stored in local JSON files
 separately for each installation.
 
 Wait for installation success; Ctrl+C closes an ongoing subscription. Fully close and reopen

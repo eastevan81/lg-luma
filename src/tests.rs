@@ -4083,7 +4083,7 @@ fn update_card_shows_progress_restores_retry_and_ignores_presses_while_busy() {
 #[test]
 fn lumas_virtual_input_is_hidden_from_its_own_input_row() {
     let inputs = normalize_inputs(&json!([
-        {"appId":"com.ecklf.luma", "id":"LUMA", "label":"Luma"},
+        {"appId":"com.east.luma", "id":"LUMA", "label":"Luma"},
         {"appId":"com.webos.app.hdmi1", "id":"HDMI_1", "port":1}
     ]))
     .unwrap();

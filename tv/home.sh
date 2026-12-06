@@ -128,7 +128,7 @@ if [ "$COMMAND" = early ]; then
   [ "$(stat -c '%d %i' "$app/luma")" = "$(stat -c '%d %i' "$EXE")" ] || exit 1
   # Luma registers with SAM under this identity (src/platform.rs), as after the helper's apply.
   printf '%s\n' "$HOME_ID" >"$MARKER-target"
-  printf '%s\n' com.ecklf.luma >"$MARKER"
+  printf '%s\n' com.east.luma >"$MARKER"
   pin_lastinput || printf '%s early: lastinput not pinned\n' "$(date)" >>"$STATE/boot.log"
   printf '%s early: Luma is Home (uptime %s)\n' "$(date)" "$(cut -d' ' -f1 /proc/uptime)" >>"$STATE/boot.log"
   exit 0
