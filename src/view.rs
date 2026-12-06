@@ -65,14 +65,32 @@ impl Assets {
         self.root.join(path).to_string_lossy().into_owned()
     }
 
+    /// The background picture on top: with the gradient unless it is off or dimmed to 0 %.
     pub(crate) fn background(&self, state: &State, id: &str) -> String {
+        let shaded = state.preferences.wallpaper_gradient && state.preferences.wallpaper_dim > 0;
+        self.background_variant(state, id, shaded)
+    }
+
+    /// With the gradient partly dimmed: the plain picture below the shaded one, and how
+    /// strongly the shaded one covers it.
+    pub(crate) fn background_base(&self, state: &State, id: &str) -> Option<(String, f32)> {
+        let dim = state.preferences.wallpaper_dim.min(100);
+        (state.preferences.wallpaper_gradient && dim > 0 && dim < 100).then(|| {
+            (
+                self.background_variant(state, id, false),
+                f32::from(dim) / 100.,
+            )
+        })
+    }
+
+    fn background_variant(&self, state: &State, id: &str, shaded: bool) -> String {
         if let Some(item) = state
             .wallpapers
             .iter()
             .chain(state.nas_wallpapers.iter())
             .find(|item| item.id == id)
         {
-            return if !state.preferences.wallpaper_gradient {
+            return if !shaded {
                 item.unshaded_image()
             } else if state.preferences.subtle_photo_gradient {
                 item.subtle_image()
@@ -85,11 +103,7 @@ impl Assets {
         } else {
             crate::model::DEFAULT_BACKGROUND
         };
-        let suffix = if state.preferences.wallpaper_gradient {
-            ""
-        } else {
-            "-plain"
-        };
+        let suffix = if shaded { "" } else { "-plain" };
         self.path(format!("wallpapers/{id}{suffix}.jpg"))
     }
 
@@ -589,28 +603,36 @@ pub fn recents_replaces_page(state: &State) -> bool {
 
 pub fn scene(state: &State, assets: &Assets, now: OffsetDateTime) -> Scene {
     let mut out = Scene::with_accent(state);
+    // One background at `alpha`: the plain picture, then the shaded one at the dim strength.
+    let background = |out: &mut Scene, id: &str, alpha: f32| {
+        let screen = Rect::new(0., 0., 1920., 1080.);
+        let base = assets.background_base(state, id);
+        if let Some((plain, _)) = &base {
+            out.draw.push(if alpha >= 1. {
+                Draw::Image(plain.clone(), screen, 0., false)
+            } else {
+                Draw::TintedImage(plain.clone(), screen, 0., false, [1., 1., 1., alpha])
+            });
+        }
+        let top = alpha * base.map_or(1., |(_, strength)| strength);
+        out.draw.push(if top >= 1. {
+            Draw::Image(assets.background(state, id), screen, 0., false)
+        } else {
+            Draw::TintedImage(
+                assets.background(state, id),
+                screen,
+                0.,
+                false,
+                [1., 1., 1., top],
+            )
+        });
+    };
     if let Some((previous, start)) = &state.previous_background {
-        out.image(
-            assets.background(state, previous),
-            Rect::new(0., 0., 1920., 1080.),
-            0.,
-            false,
-        );
+        background(&mut out, previous, 1.);
         let alpha = (start.elapsed().as_secs_f32() / state.background_fade).min(1.);
-        out.draw.push(Draw::TintedImage(
-            assets.background(state, &state.preferences.background),
-            Rect::new(0., 0., 1920., 1080.),
-            0.,
-            false,
-            [1., 1., 1., alpha],
-        ));
+        background(&mut out, &state.preferences.background, alpha);
     } else {
-        out.image(
-            assets.background(state, &state.preferences.background),
-            Rect::new(0., 0., 1920., 1080.),
-            0.,
-            false,
-        );
+        background(&mut out, &state.preferences.background, 1.);
     }
     let content_start = out.draw.len();
     if recents_replaces_page(state) {
@@ -1525,10 +1547,11 @@ fn home_widgets(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDate
             ha_widget(out, state, assets, index, cell);
             continue;
         }
-        if let Some(phrase) =
-            state.greetings.current.as_ref().filter(|_| {
-                state.preferences.greeting_style == crate::greetings::GreetingStyle::Rude
-            })
+        if let Some(phrase) = state
+            .greetings
+            .current
+            .as_ref()
+            .filter(|_| state.preferences.greeting_style.headlines())
         {
             rude_greeting(out, state, assets, phrase, cell, now);
             continue;
@@ -2929,6 +2952,18 @@ fn gradient_value_width(assets: &Assets, language: Language) -> f32 {
         .ceil()
 }
 
+fn fit_value_width(assets: &Assets, language: Language) -> f32 {
+    crate::model::WallpaperFit::ALL
+        .into_iter()
+        .map(|fit| assets.width(language.t(fit.label_key()), text(18.4, 450, 0.)))
+        .fold(0., f32::max)
+        .ceil()
+}
+
+fn dim_value_width(assets: &Assets) -> f32 {
+    assets.width("100 %", text(18.4, 450, 0.)).ceil()
+}
+
 fn rotation_value_width(assets: &Assets, language: Language) -> f32 {
     ["stateOff", "rotationStart", "rotationQuarter"]
         .into_iter()
@@ -2975,6 +3010,8 @@ fn row(out: &mut Scene, state: &State, assets: &Assets, row: Row<'_>) {
         Target::WallpaperGradient => Some(gradient_value_width(assets, state.preferences.language)),
         Target::WallpaperSource => Some(source_value_width(assets, state.preferences.language)),
         Target::NasView => Some(nas_view_value_width(assets, state.preferences.language)),
+        Target::WallpaperFit => Some(fit_value_width(assets, state.preferences.language)),
+        Target::WallpaperDim => Some(dim_value_width(assets)),
         _ => None,
     };
     let right_inset = if let Some(width) = compact_value_width {
@@ -3828,10 +3865,7 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
                 .map(|style| {
                     (
                         language.t(style.label_key()),
-                        Some(language.t(match style {
-                            crate::greetings::GreetingStyle::Classic => "greetingClassicHint",
-                            crate::greetings::GreetingStyle::Rude => "greetingRudeHint",
-                        })),
+                        Some(language.t(style.hint_key())),
                         style == state.preferences.greeting_style,
                     )
                 })
@@ -4239,7 +4273,87 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
                     chevron: true,
                 },
             );
-            background_info(out, state, below + 84.);
+            let next_label = language.t("nextPicture");
+            let next_width = (assets.width(next_label, text(20.8, 550, -0.02)) + 88.)
+                .ceil()
+                .min(360.);
+            row(
+                out,
+                state,
+                assets,
+                Row {
+                    target: Target::NextWallpaper,
+                    rect: Rect::new(680. + source_width + browse_width, below, next_width, 64.),
+                    title: next_label,
+                    icon: Some("refresh"),
+                    value: None,
+                    description: None,
+                    selected: false,
+                    chevron: false,
+                },
+            );
+            let fit_label = language.t("pictureFit");
+            let fit_width = (assets.width(fit_label, text(20.8, 550, -0.02))
+                + fit_value_width(assets, language)
+                + 111.6)
+                .ceil()
+                .min(400.);
+            row(
+                out,
+                state,
+                assets,
+                Row {
+                    target: Target::WallpaperFit,
+                    rect: Rect::new(640., below + 84., fit_width, 64.),
+                    title: fit_label,
+                    icon: Some("image"),
+                    value: Some(language.t(state.preferences.wallpaper_fit.label_key())),
+                    description: None,
+                    selected: false,
+                    chevron: false,
+                },
+            );
+            let dim_label = language.t("wallpaperDim");
+            let dim_width =
+                (assets.width(dim_label, text(20.8, 550, -0.02)) + dim_value_width(assets) + 111.6)
+                    .ceil()
+                    .min(400.);
+            let dim = state.preferences.wallpaper_dim.min(100);
+            let dim_rect = Rect::new(660. + fit_width, below + 84., dim_width, 64.);
+            row(
+                out,
+                state,
+                assets,
+                Row {
+                    target: Target::WallpaperDim,
+                    rect: dim_rect,
+                    title: dim_label,
+                    icon: Some("eye"),
+                    value: Some(&format!("{dim} %")),
+                    description: None,
+                    selected: false,
+                    chevron: false,
+                },
+            );
+            // A small slider along the bottom edge of the row.
+            let track = Rect::new(
+                dim_rect.x + 24.2,
+                dim_rect.y + dim_rect.h - 9.,
+                dim_rect.w - 48.4,
+                3.,
+            );
+            let focused = state.focus == Target::WallpaperDim;
+            out.shape(
+                track,
+                1.5,
+                c(if focused { 0x444444 } else { 0xffffff }, 0.18),
+            );
+            out.shape(
+                Rect::new(track.x, track.y, track.w * f32::from(dim) / 100., track.h),
+                1.5,
+                c(if focused { 0x444444 } else { 0xffffff }, 0.7),
+            );
+            background_info(out, state, below + 168.);
             out.draw.extend(actions);
         }
         INPUTS_SECTION => inputs_settings(out, state, assets),

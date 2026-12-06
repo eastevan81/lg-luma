@@ -568,6 +568,10 @@ pub struct Preferences {
     pub nas_selection: Vec<String>,
     /// The NAS browser shows every picture at once instead of the folders.
     pub nas_all_pictures: bool,
+    /// How NAS pictures that are not 16:9 fill the screen.
+    pub wallpaper_fit: WallpaperFit,
+    /// How strongly the background gradient darkens the picture, in percent (0 to 100).
+    pub wallpaper_dim: u8,
     pub home_assistant: HomeAssistantSettings,
     /// Home Assistant entity widgets, 1×1 each.
     pub ha_widgets: Vec<HaWidgetSettings>,
@@ -594,6 +598,33 @@ impl WallpaperSource {
             Self::Nas => "sourceNas",
             Self::Mixed => "sourceMixed",
         }
+    }
+}
+
+/// How a picture that is not 16:9 (e.g. an ultrawide screenshot) fills the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WallpaperFit {
+    /// Cover the screen, cutting off what sticks out.
+    #[default]
+    Fill,
+    /// Show the whole picture over a blurred, darkened copy of itself.
+    Fit,
+    /// Squeeze the whole picture to 16:9.
+    Stretch,
+}
+
+impl WallpaperFit {
+    pub const ALL: [Self; 3] = [Self::Fill, Self::Fit, Self::Stretch];
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Fill => "fitFill",
+            Self::Fit => "fitFit",
+            Self::Stretch => "fitStretch",
+        }
+    }
+    pub fn next(self) -> Self {
+        Self::ALL[(Self::ALL.iter().position(|f| *f == self).unwrap_or(0) + 1) % Self::ALL.len()]
     }
 }
 
@@ -690,6 +721,8 @@ impl Default for Preferences {
             wallpaper_source: WallpaperSource::default(),
             webdav: WebDavSettings::default(),
             nas_selection: vec![],
+            wallpaper_fit: WallpaperFit::default(),
+            wallpaper_dim: 100,
             nas_all_pictures: false,
             home_assistant: HomeAssistantSettings::default(),
             ha_widgets: vec![],

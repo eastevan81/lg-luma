@@ -468,6 +468,41 @@ pub fn cover(image: &image::DynamicImage) -> image::RgbImage {
     flatten(&cropped.resize_exact(tw, th, image::imageops::FilterType::Triangle))
 }
 
+/// Any picture in the chosen fit: cover (as `cover`), the whole picture over a blurred and
+/// darkened copy of itself, or the whole picture squeezed to 16:9. The same sizes as `cover`.
+pub fn fitted(image: &image::DynamicImage, fit: crate::model::WallpaperFit) -> image::RgbImage {
+    use crate::model::WallpaperFit;
+    use image::imageops::FilterType;
+    let (w, h) = (image.width().max(1), image.height().max(1));
+    // Already 16:9 (within a pixel): every fit is the same.
+    let ratio_matches = (i64::from(w) * 9 - i64::from(h) * 16).abs() <= 16;
+    if fit == WallpaperFit::Fill || ratio_matches {
+        return cover(image);
+    }
+    let (tw, th) = if w >= 3840 || h >= 2160 {
+        (3840, 2160)
+    } else {
+        (1920, 1080)
+    };
+    if fit == WallpaperFit::Stretch {
+        return flatten(&image.resize_exact(tw, th, FilterType::Triangle));
+    }
+    // A tiny cover, scaled up again, is a cheap and smooth blur.
+    let small =
+        image::DynamicImage::ImageRgb8(cover(image)).resize_exact(48, 27, FilterType::Triangle);
+    let mut canvas = flatten(&small.resize_exact(tw, th, FilterType::Triangle));
+    for pixel in canvas.pixels_mut() {
+        for channel in pixel.0.iter_mut() {
+            *channel = (f32::from(*channel) * 0.45).round() as u8;
+        }
+    }
+    let inner = flatten(&image.resize(tw, th, FilterType::Triangle));
+    let x = (tw - inner.width().min(tw)) / 2;
+    let y = (th - inner.height().min(th)) / 2;
+    image::imageops::replace(&mut canvas, &inner, i64::from(x), i64::from(y));
+    canvas
+}
+
 fn shade(image: &mut image::RgbImage) {
     // Same base, image opacity and gradients as tools/assets.mjs. Only source-specific
     // saturation adjustments are omitted for owner-supplied photographs.
@@ -630,9 +665,13 @@ pub fn remote_thumbnail(bytes: &[u8]) -> Result<Vec<u8>, String> {
     )
 }
 
-pub fn prepare_remote(directory: &Path, bytes: &[u8]) -> Result<Wallpaper, String> {
+pub fn prepare_remote(
+    directory: &Path,
+    bytes: &[u8],
+    fit: crate::model::WallpaperFit,
+) -> Result<Wallpaper, String> {
     let image = decode_remote(bytes)?;
-    let full = cover(&image);
+    let full = fitted(&image, fit);
     drop(image);
     if let Some(parent) = directory.parent()
         && !parent.exists()

@@ -99,6 +99,7 @@ pub enum Command {
         settings: WebDavSettings,
         selection: Vec<String>,
         exclude: String,
+        fit: crate::model::WallpaperFit,
     },
     /// Scan the folder again and report what it holds.
     Check(WebDavSettings),
@@ -593,15 +594,16 @@ fn worker(cache: &Path, commands: &mpsc::Receiver<Command>, events: &mpsc::Sende
     let mut listing: Option<(String, Instant, Catalog)> = None;
     let mut last = String::new();
     while let Ok(command) = commands.recv() {
-        let (settings, pick, selection, exclude) = match command {
+        let (settings, pick, selection, exclude, fit) = match command {
             Command::Pick {
                 settings,
                 selection,
                 exclude,
-            } => (settings, true, selection, exclude),
+                fit,
+            } => (settings, true, selection, exclude, fit),
             Command::Check(settings) => {
                 listing = None;
-                (settings, false, vec![], String::new())
+                (settings, false, vec![], String::new(), Default::default())
             }
         };
         if !settings.configured() || !valid_url(&settings.url) {
@@ -656,7 +658,7 @@ fn worker(cache: &Path, commands: &mpsc::Receiver<Command>, events: &mpsc::Sende
         }
         let path = files[index].to_owned();
         let result = download(&agent, &settings, &url_of(&settings, &path))
-            .and_then(|bytes| crate::wallpapers::prepare_remote(cache, &bytes));
+            .and_then(|bytes| crate::wallpapers::prepare_remote(cache, &bytes, fit));
         match result {
             Ok(wallpaper) => {
                 eprintln!(
@@ -920,6 +922,7 @@ mod tests {
             settings: settings.clone(),
             selection: vec!["Photos/".into()],
             exclude: String::new(),
+            fit: Default::default(),
         });
         match service
             .receiver

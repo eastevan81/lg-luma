@@ -683,9 +683,9 @@ fn weather_tick(
     }
 }
 
-/// Choose the Rude greeting for the primary weather reading; true when preferences changed.
+/// Choose the weather headline for the primary weather reading; true when preferences changed.
 fn greeting_tick(state: &mut State, now: OffsetDateTime) -> bool {
-    if state.preferences.greeting_style != greetings::GreetingStyle::Rude {
+    if !state.preferences.greeting_style.headlines() {
         if state.greetings.current.is_some() {
             state.greetings = greetings::Engine::default();
             state.dirty = true;
@@ -708,6 +708,7 @@ fn greeting_tick(state: &mut State, now: OffsetDateTime) -> bool {
     let day =
         (now.unix_timestamp() + i64::from(now.offset().whole_seconds())).div_euclid(86_400) as i32;
     let save = state.greetings.sync(
+        state.preferences.greeting_style,
         &mut state.preferences.weather_day_history,
         reading,
         now.unix_timestamp(),
@@ -1623,6 +1624,7 @@ fn run() -> Result<(), String> {
                     settings: state.preferences.webdav.clone(),
                     selection: state.preferences.nas_selection.clone(),
                     exclude: String::new(),
+                    fit: state.preferences.wallpaper_fit,
                 }),
                 state::Effect::Save => {
                     if let Err(error) = storage::save(&preferences_path, &state.preferences) {

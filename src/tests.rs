@@ -4298,7 +4298,7 @@ fn nas_browser_opens_folders_ticks_pictures_and_goes_back_up() {
     }));
     state
         .nas_previews
-        .insert("Sunset.png".into(), "previews/cyberpunk.jpg".into());
+        .insert("Sunset.png".into(), "previews/sunset.jpg".into());
     // Backgrounds: Source › right › NAS pictures.
     state.focus = Target::WallpaperSource;
     state.direction(Direction::Right, &controls(&state));
@@ -4324,7 +4324,7 @@ fn nas_browser_opens_folders_ticks_pictures_and_goes_back_up() {
     assert!(drawn.draw.iter().any(|draw| matches!(
         draw,
         crate::renderer::Draw::Image(path, ..) | crate::renderer::Draw::TintedImage(path, ..)
-            if path == "previews/cyberpunk.jpg"
+            if path == "previews/sunset.jpg"
     )));
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::NasItem(0));
@@ -4368,4 +4368,83 @@ fn nas_browser_opens_folders_ticks_pictures_and_goes_back_up() {
     state.back();
     assert_eq!(state.subpage, None);
     assert_eq!(state.focus, Target::NasBrowse);
+}
+
+#[test]
+fn backgrounds_next_picture_fit_and_dimming() {
+    use crate::model::WallpaperFit;
+    let mut state = ready();
+    state.open(2);
+    state.section = 1;
+    // Source › right › NAS pictures › right › Next picture; down › Dimming › left › Picture fit.
+    state.focus = Target::WallpaperSource;
+    state.direction(Direction::Right, &controls(&state));
+    state.direction(Direction::Right, &controls(&state));
+    assert_eq!(state.focus, Target::NextWallpaper);
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::WallpaperDim);
+    state.direction(Direction::Left, &controls(&state));
+    assert_eq!(state.focus, Target::WallpaperFit);
+    state.direction(Direction::Up, &controls(&state));
+    assert_eq!(state.focus, Target::WallpaperSource);
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::WallpaperFit);
+    let drawn = scene(&state);
+    for target in [
+        Target::NextWallpaper,
+        Target::WallpaperFit,
+        Target::WallpaperDim,
+    ] {
+        assert!(
+            drawn.controls.iter().any(|c| c.target == target),
+            "{target:?}"
+        );
+    }
+    // Picture fit cycles Fill → Fit → Stretch → Fill.
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.wallpaper_fit, WallpaperFit::Fit);
+    state.activate();
+    state.activate();
+    assert_eq!(state.preferences.wallpaper_fit, WallpaperFit::Fill);
+    // Next picture with TV pictures only: no NAS request (one built-in picture: no change).
+    state.focus = Target::NextWallpaper;
+    assert!(!state.activate().contains(&Effect::NasPick));
+    // With the NAS as the source it asks the NAS, once at a time.
+    state.preferences.webdav.url = "http://192.0.2.10:5005/home/".into();
+    state.preferences.wallpaper_source = crate::model::WallpaperSource::Nas;
+    assert_eq!(state.activate(), vec![Effect::NasPick]);
+    assert!(state.activate().is_empty());
+    // Dimming steps down by 10 % and wraps from 0 % to 100 %.
+    state.focus = Target::WallpaperDim;
+    assert_eq!(state.preferences.wallpaper_dim, 100);
+    state.activate();
+    assert_eq!(state.preferences.wallpaper_dim, 90);
+    let full = |draw: &crate::renderer::Draw| match draw {
+        crate::renderer::Draw::Image(path, rect, ..) if rect.w >= 1920. => Some((path.clone(), 1.)),
+        crate::renderer::Draw::TintedImage(path, rect, _, _, tint) if rect.w >= 1920. => {
+            Some((path.clone(), tint[3]))
+        }
+        _ => None,
+    };
+    // Partly dimmed: the plain picture, then the shaded one over it at 90 %.
+    let layers: Vec<_> = scene(&state).draw.iter().filter_map(full).collect();
+    assert_eq!(layers.len(), 2, "{layers:?}");
+    assert!(layers[0].0.ends_with("-plain.jpg"), "{layers:?}");
+    assert_eq!(layers[0].1, 1.);
+    assert!(!layers[1].0.ends_with("-plain.jpg"));
+    assert!((layers[1].1 - 0.9).abs() < 0.001);
+    for _ in 0..9 {
+        state.activate();
+    }
+    assert_eq!(state.preferences.wallpaper_dim, 0);
+    // 0 %: only the plain picture.
+    let layers: Vec<_> = scene(&state).draw.iter().filter_map(full).collect();
+    assert_eq!(layers.len(), 1);
+    assert!(layers[0].0.ends_with("-plain.jpg"));
+    state.activate();
+    assert_eq!(state.preferences.wallpaper_dim, 100);
+    // 100 %: only the shaded picture, as before.
+    let layers: Vec<_> = scene(&state).draw.iter().filter_map(full).collect();
+    assert_eq!(layers.len(), 1);
+    assert!(!layers[0].0.ends_with("-plain.jpg"));
 }

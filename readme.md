@@ -3,11 +3,13 @@
 A personal fork of [Luma](https://github.com/ecklf/lg-luma) (app ID `com.east.luma`, installs beside
 the stock Luma). Additions in this fork:
 
-- Greeting style: Classic or Rude (weather-aware headlines; lines and rules ported from
-  [luma-webos-launcher](https://github.com/funnymataleao/luma-webos-launcher), MIT).
+- Greeting style: Classic, Nice, Rude, Naughty or Random (weather-aware headlines; Rude lines and
+  rules ported from [luma-webos-launcher](https://github.com/funnymataleao/luma-webos-launcher),
+  MIT). The headline styles need a weather location.
 - Settings › Appearance: accent colours and gradients for focus, selected buttons and the greeting.
 - Backgrounds: several uploads at once, 4K uploads, random picture at start or every 15 minutes,
-  pictures from a NAS over WebDAV (TV, NAS or both), storage use and load time.
+  pictures from a NAS over WebDAV (TV, NAS or both; folder browser; fill, fit or stretch), next
+  picture, gradient dimming from 0 to 100 %, storage use and load time.
 - Home Assistant entity widgets with live state over the WebSocket API.
 - System › Phone setup for Home Assistant and NAS details, and System › Delete all data.
 - Updates come from this repository: Homebrew feed
@@ -195,7 +197,7 @@ No custom repository needs to be added manually.
 On your computer, replace `TV_IP`:
 
 ```sh
-scp -O dist/com.east.luma_3.15.2_arm.ipk root@TV_IP:/tmp/luma.ipk
+scp -O dist/com.east.luma_3.15.3_arm.ipk root@TV_IP:/tmp/luma.ipk
 ssh root@TV_IP
 ```
 
@@ -383,7 +385,7 @@ checksum-pinned SDL-webOS library; both downloads are cached under `.build/`.
 Output:
 
 ```text
-dist/com.east.luma_3.15.2_arm.ipk
+dist/com.east.luma_3.15.3_arm.ipk
 dist/sha256sums
 dist/repo.json
 dist/app-icon-large.png
