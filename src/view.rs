@@ -65,8 +65,13 @@ impl Assets {
         self.root.join(path).to_string_lossy().into_owned()
     }
 
-    fn background(&self, state: &State, id: &str) -> String {
-        if let Some(item) = state.wallpapers.iter().find(|item| item.id == id) {
+    pub(crate) fn background(&self, state: &State, id: &str) -> String {
+        if let Some(item) = state
+            .wallpapers
+            .iter()
+            .chain(state.nas_wallpapers.iter())
+            .find(|item| item.id == id)
+        {
             return if !state.preferences.wallpaper_gradient {
                 item.unshaded_image()
             } else if state.preferences.subtle_photo_gradient {
@@ -196,6 +201,9 @@ pub struct Scene {
     pub draw: Vec<Draw>,
     pub controls: Vec<Control>,
     pub modal: Option<Rect>,
+    /// Appearance accent for focused pills and rows, and for focus rings.
+    nav: Option<(u32, u32)>,
+    focus_accent: Option<(u32, u32)>,
 }
 impl Scene {
     fn glass(&mut self, rect: Rect, radius: f32) {
@@ -214,6 +222,35 @@ impl Scene {
             draw: Vec::new(),
             controls: Vec::new(),
             modal: None,
+            nav: None,
+            focus_accent: None,
+        }
+    }
+    fn with_accent(state: &State) -> Self {
+        let mut scene = Self::new();
+        scene.nav = state.preferences.accent.nav_colors();
+        scene.focus_accent = state.preferences.accent.focus_colors();
+        scene
+    }
+    /// The surface of a focused pill or row: Luma's bright glass, or the accent.
+    fn focused_surface(&mut self, rect: Rect, radius: f32) {
+        if let Some((a, b)) = self.nav {
+            self.draw
+                .push(Draw::DiagonalShape(rect, radius, 0., c(a, 1.), c(b, 1.)));
+        } else {
+            self.draw.push(Draw::Glass(rect, radius, c(0xe5ebf0, 1.)));
+            self.border(rect, radius, 1.5, c(0xffffff, 0.7));
+        }
+    }
+    /// Text on a focused surface; `default` is Luma's dark grey for that element.
+    fn focused_ink(&self, default: u32) -> Color {
+        match self.nav {
+            Some((a, b)) => {
+                let ink = crate::appearance::ink_on(a, b);
+                let alpha = if default == 0x2c2c2c { 1. } else { 0.78 };
+                c(ink, alpha)
+            }
+            None => c(default, 1.),
         }
     }
     fn shape(&mut self, rect: Rect, radius: f32, fill: Color) {
@@ -257,6 +294,23 @@ impl Scene {
         });
     }
     fn ring(&mut self, rect: Rect, radius: f32) {
+        if let Some((a, b)) = self.focus_accent {
+            self.draw.push(Draw::DiagonalShape(
+                rect.inset(-7.4),
+                radius + 7.4,
+                4.2,
+                c(a, 0.28),
+                c(b, 0.28),
+            ));
+            self.draw.push(Draw::DiagonalShape(
+                rect.inset(-3.6),
+                radius + 3.6,
+                3.6,
+                c(a, 1.),
+                c(b, 1.),
+            ));
+            return;
+        }
         self.border(rect.inset(-6.9), radius + 6.9, 3.7, c(0xffffff, 0.10));
         self.border(rect.inset(-3.2), radius + 3.2, 3.2, c(0xf0f0f0, 1.));
     }
@@ -271,9 +325,7 @@ impl Scene {
     fn pill(&mut self, rect: Rect, focused: bool, selected: bool) {
         self.shadow(rect, rect.h / 2., 18., 4., 0.06);
         if focused {
-            self.draw
-                .push(Draw::Glass(rect, rect.h / 2., c(0xe5ebf0, 1.)));
-            self.border(rect, rect.h / 2., 1.5, c(0xffffff, 0.7));
+            self.focused_surface(rect, rect.h / 2.);
         } else {
             self.glass(rect, rect.h / 2.);
             if selected {
@@ -296,7 +348,7 @@ impl Scene {
                 | Draw::Text(_, _, _, color, _)
                 | Draw::TintedImage(_, _, _, _, color)
                 | Draw::AppImage(_, _, _, color) => apply(color),
-                Draw::RoundedGradient(_, _, a, b) => {
+                Draw::RoundedGradient(_, _, a, b) | Draw::DiagonalShape(_, _, _, a, b) => {
                     apply(a);
                     apply(b);
                 }
@@ -336,6 +388,22 @@ fn wallpaper_upload(out: &mut Scene, state: &State, assets: &Assets) {
             private: "wallpaperUploadPrivate",
             error: "wallpaperUploadError",
             starting: "wallpaperUploadStarting",
+        },
+    );
+}
+
+fn phone_setup(out: &mut Scene, state: &State, assets: &Assets) {
+    companion(
+        out,
+        state,
+        assets,
+        state.phone_setup.as_ref(),
+        Companion {
+            title: "phoneSetupTitle",
+            keep_open: "tileEditorKeepOpen",
+            private: "phoneSetupPrivate",
+            error: "tileEditorError",
+            starting: "tileEditorStarting",
         },
     );
 }
@@ -520,7 +588,7 @@ pub fn recents_replaces_page(state: &State) -> bool {
 }
 
 pub fn scene(state: &State, assets: &Assets, now: OffsetDateTime) -> Scene {
-    let mut out = Scene::new();
+    let mut out = Scene::with_accent(state);
     if let Some((previous, start)) = &state.previous_background {
         out.image(
             assets.background(state, previous),
@@ -660,6 +728,8 @@ pub fn scene(state: &State, assets: &Assets, now: OffsetDateTime) -> Scene {
             Overlay::Keyboard => keyboard(&mut out, state, assets),
             Overlay::WallpaperUpload => wallpaper_upload(&mut out, state, assets),
             Overlay::TileEditor => tile_editor(&mut out, state, assets),
+            Overlay::PhoneSetup => phone_setup(&mut out, state, assets),
+            Overlay::ResetData => delete_confirmation(&mut out, state, assets, ""),
             Overlay::SystemKeyboard
             | Overlay::Recents { .. }
             | Overlay::Inputs
@@ -1449,6 +1519,18 @@ fn home_widgets(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDate
             }
             continue;
         }
+        if let HomeWidget::HomeAssistant(index) = widget {
+            ha_widget(out, state, assets, index, cell);
+            continue;
+        }
+        if let Some(phrase) =
+            state.greetings.current.as_ref().filter(|_| {
+                state.preferences.greeting_style == crate::greetings::GreetingStyle::Rude
+            })
+        {
+            rude_greeting(out, state, assets, phrase, cell, now);
+            continue;
+        }
         // Keep the original typography within the wider 4×1 footprint,
         // fitting long translations rather than clipping the widget.
         let label = language.greeting(now.hour(), &state.preferences.greeting_name);
@@ -1480,6 +1562,265 @@ fn home_widgets(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDate
         );
     }
     out.fade(start, 1. - state.drawer_progress(), 1.);
+}
+
+/// Interpolate two colours.
+fn mix(a: Color, b: Color, t: f32) -> Color {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
+}
+
+/// Words left to right; highlighted ones take the accent, letter by letter for a gradient.
+#[allow(clippy::too_many_arguments)]
+fn highlighted_line(
+    out: &mut Scene,
+    assets: &Assets,
+    line: &str,
+    origin: (f32, f32),
+    height: f32,
+    style: TextStyle,
+    plain: Color,
+    accent: (Color, Color),
+    highlight: impl Fn(&str) -> bool,
+) {
+    let (mut x, y) = origin;
+    let words: Vec<&str> = line.split(' ').collect();
+    for (index, word) in words.iter().enumerate() {
+        let piece = if index + 1 == words.len() {
+            (*word).to_owned()
+        } else {
+            format!("{word} ")
+        };
+        let width = assets.width(&piece, style);
+        if highlight(word) {
+            if accent.0 == accent.1 {
+                out.text(
+                    piece,
+                    Rect::new(x, y, width + 8., height),
+                    style,
+                    accent.0,
+                    false,
+                );
+            } else {
+                let letters = word.chars().count().max(2) as f32 - 1.;
+                let mut cx = x;
+                for (i, ch) in piece.chars().enumerate() {
+                    let glyph = ch.to_string();
+                    let w = assets.width(&glyph, style);
+                    if !ch.is_whitespace() {
+                        let t = (i as f32 / letters).min(1.);
+                        out.text(
+                            glyph,
+                            Rect::new(cx, y, w + 30., height),
+                            style,
+                            mix(accent.0, accent.1, t),
+                            false,
+                        );
+                    }
+                    cx += w;
+                }
+            }
+        } else {
+            out.text(
+                piece,
+                Rect::new(x, y, width + 8., height),
+                style,
+                plain,
+                false,
+            );
+        }
+        x += width;
+    }
+}
+
+/// The Rude style: a weather headline with a subtitle, in the 4×1 greeting footprint.
+fn rude_greeting(
+    out: &mut Scene,
+    state: &State,
+    assets: &Assets,
+    phrase: &crate::greetings::Phrase,
+    cell: Rect,
+    now: OffsetDateTime,
+) {
+    let language = state.preferences.language;
+    let fade = state
+        .greetings
+        .changed_at
+        .map_or(1., |at| (at.elapsed().as_secs_f32() / 0.4).min(1.));
+    let fade = if state.preferences.reduced_motion {
+        1.
+    } else {
+        fade
+    };
+    let (a, b) = state
+        .preferences
+        .accent
+        .headline_colors()
+        .unwrap_or((phrase.category.accent(), phrase.category.accent()));
+    let accent = (c(a, fade), c(b, fade));
+    let title_style = assets.fit_text(&phrase.title, text(66., 600, -0.045).leading(1.05), cell.w);
+    let title_h = title_style.size * title_style.line_height;
+    let (subtitle, subtitle_style) = assets.fit_line(
+        &phrase.subtitle,
+        text(24., 500, -0.01).leading(1.3),
+        cell.w,
+        16.,
+    );
+    let subtitle_h = subtitle_style.size * subtitle_style.line_height;
+    let date_band = if state.preferences.show_date {
+        32.8
+    } else {
+        0.
+    };
+    let total = date_band + title_h + subtitle_h;
+    let top = cell.y + (cell.h - total) / 2.;
+    if state.preferences.show_date {
+        let date = state.preferences.date_format.format(language, now);
+        let (date, date_style) = assets.fit_line(&date, text(18.4, 600, 0.12), cell.w, 14.);
+        out.text(
+            date,
+            Rect::new(cell.x, top, cell.w, 24.),
+            date_style,
+            c(0xf5f5f5, 0.72),
+            false,
+        );
+    }
+    let accent_word = crate::greetings::accent_word(&phrase.title);
+    highlighted_line(
+        out,
+        assets,
+        &phrase.title,
+        (cell.x, top + date_band),
+        title_h,
+        title_style,
+        c(0xffffff, fade),
+        accent,
+        |word| crate::greetings::is_swear(word) || accent_word == Some(word),
+    );
+    highlighted_line(
+        out,
+        assets,
+        &subtitle,
+        (cell.x, top + date_band + title_h),
+        subtitle_h,
+        subtitle_style,
+        c(0xf5f5f8, 0.85 * fade),
+        accent,
+        crate::greetings::is_swear,
+    );
+}
+
+/// One Home Assistant entity: its name and its live state.
+fn ha_widget(out: &mut Scene, state: &State, assets: &Assets, index: u8, cell: Rect) {
+    let language = state.preferences.language;
+    let config = state.preferences.ha_widgets.get(usize::from(index));
+    let entity_id = config.map_or("", |config| config.entity_id.as_str());
+    let entity = state.ha.entities.get(entity_id);
+    let (title, value, status) = if !state.preferences.home_assistant.configured() {
+        (
+            language.t("homeAssistant").to_owned(),
+            language.t("notSet").to_owned(),
+            language.t("haSetUpOnPhone").to_owned(),
+        )
+    } else if entity_id.is_empty() {
+        (
+            language.t("homeAssistant").to_owned(),
+            language.t("notSet").to_owned(),
+            language.t("haChooseEntity").to_owned(),
+        )
+    } else if let Some(entity) = entity {
+        let status = match &state.ha.status {
+            crate::home_assistant::Status::Connected => String::new(),
+            crate::home_assistant::Status::Failed(_) => language.t("lastReading").to_owned(),
+            _ => String::new(),
+        };
+        (entity.name.clone(), entity.value(), status)
+    } else {
+        let status = match &state.ha.status {
+            crate::home_assistant::Status::Failed(error) => error.clone(),
+            _ => language.t("marketLoading").to_owned(),
+        };
+        (entity_id.to_owned(), "…".to_owned(), status)
+    };
+    for (label, y, size, height, weight, color) in [
+        (title.as_str(), 0., 20., 24., 500, c(0xffffff, 0.75)),
+        (value.as_str(), 26., 34., 42., 550, WHITE),
+        (status.as_str(), 96., 12., 16., 450, c(0xffffff, 0.55)),
+    ] {
+        if label.is_empty() {
+            continue;
+        }
+        let (label, style) = assets.fit_line(label, text(size, weight, -0.02), cell.w, 10.);
+        out.text(
+            label,
+            Rect::new(cell.x, cell.y + y, cell.w, height),
+            style,
+            color,
+            false,
+        );
+    }
+}
+
+/// Settings › Widgets › Home Assistant: every entity, readings and lights first.
+fn ha_entity_picker(out: &mut Scene, state: &State, assets: &Assets, widget: HomeWidget) {
+    let language = state.preferences.language;
+    let s = state.scroll;
+    let entities = state.ha.sorted();
+    let current = match widget {
+        HomeWidget::HomeAssistant(i) => state
+            .preferences
+            .ha_widgets
+            .get(usize::from(i))
+            .map_or("", |config| config.entity_id.as_str()),
+        _ => "",
+    };
+    if entities.is_empty() {
+        let message = if !state.preferences.home_assistant.configured() {
+            language.t("haSetUpOnPhone").to_owned()
+        } else {
+            match &state.ha.status {
+                crate::home_assistant::Status::Failed(error) => error.clone(),
+                _ => language.t("haConnecting").to_owned(),
+            }
+        };
+        row(
+            out,
+            state,
+            assets,
+            Row {
+                target: Target::Choice(0),
+                rect: Rect::new(640., 164.8, 1120., 90.7),
+                title: language.t("homeAssistant"),
+                icon: None,
+                value: None,
+                description: Some(&message),
+                selected: false,
+                chevron: false,
+            },
+        );
+        return;
+    }
+    let pitch = 102.7;
+    // Only rows near the viewport: a home can have hundreds of entities.
+    let first = ((s - 200.) / pitch).floor().max(0.) as usize;
+    let last = ((s + 1080.) / pitch).ceil() as usize + 1;
+    for (index, entity) in entities.iter().enumerate().take(last).skip(first) {
+        let detail = format!("{} · {}", entity.value(), entity.id);
+        row(
+            out,
+            state,
+            assets,
+            Row {
+                target: Target::Choice(index),
+                rect: Rect::new(640., 164.8 + index as f32 * pitch - s, 1120., 90.7),
+                title: &entity.name,
+                icon: None,
+                value: None,
+                description: Some(&detail),
+                selected: entity.id == current,
+                chevron: false,
+            },
+        );
+    }
 }
 
 fn market_widget(out: &mut Scene, state: &State, assets: &Assets, kind: HomeWidget, cell: Rect) {
@@ -1838,6 +2179,8 @@ fn weather_summary_layout_for(
             temperature: 14.2,
             code: 2,
             is_day: true,
+            wind_speed: 0.,
+            temperature_3h_ago: None,
         })
     } else {
         place.and_then(|place| weather.reading(place))
@@ -2288,6 +2631,96 @@ fn gradient_value(preferences: &crate::model::Preferences) -> &'static str {
     }
 }
 
+fn source_value_width(assets: &Assets, language: Language) -> f32 {
+    crate::model::WallpaperSource::ALL
+        .into_iter()
+        .map(|source| assets.width(language.t(source.label_key()), text(18.4, 450, 0.)))
+        .fold(0., f32::max)
+        .ceil()
+}
+
+fn rotation_key(preferences: &crate::model::Preferences) -> &'static str {
+    match (
+        preferences.wallpaper_random_start,
+        preferences.wallpaper_cycle,
+    ) {
+        (_, true) => "rotationQuarter",
+        (true, false) => "rotationStart",
+        (false, false) => "stateOff",
+    }
+}
+
+fn megabytes(bytes: u64) -> String {
+    if bytes >= 1 << 30 {
+        format!("{:.1} GB", bytes as f64 / f64::from(1u32 << 30))
+    } else {
+        format!(
+            "{:.0} MB",
+            (bytes as f64 / f64::from(1u32 << 20)).max(if bytes > 0 { 1. } else { 0. })
+        )
+    }
+}
+
+/// Below the gallery: storage, how the current background arrived, and the NAS state.
+fn background_info(out: &mut Scene, state: &State, y: f32) {
+    let language = state.preferences.language;
+    let mut lines = Vec::new();
+    if let Some((used, free)) = state.wallpaper_storage {
+        let used = language.format(
+            "storageUsed",
+            &[
+                ("size", &megabytes(used)),
+                ("count", &state.wallpapers.len().to_string()),
+            ],
+        );
+        lines.push(match free {
+            Some(free) => format!(
+                "{used} · {}",
+                language.format("storageFree", &[("size", &megabytes(free))])
+            ),
+            None => used,
+        });
+    }
+    if let Some((source, ms, name)) = &state.wallpaper_load {
+        let time = if *ms >= 1000 {
+            format!("{:.1} s", *ms as f64 / 1000.)
+        } else {
+            format!("{ms} ms")
+        };
+        let source = language.t(if *source == "NAS" {
+            "sourceNas"
+        } else {
+            "sourceTv"
+        });
+        let detail = if name.is_empty() {
+            format!("{source} · {time}")
+        } else {
+            format!("{source} · {name} · {time}")
+        };
+        lines.push(language.format("lastBackground", &[("detail", &detail)]));
+    } else if state.nas_busy {
+        lines.push(language.t("nasLoading").to_owned());
+    }
+    lines.push(if !state.preferences.webdav.configured() {
+        language.t("nasNotSetUp").to_owned()
+    } else {
+        match &state.nas_status {
+            Some(Ok(count)) => language.format("nasPictures", &[("count", &count.to_string())]),
+            Some(Err(error)) => format!("{}: {error}", language.t("sourceNas")),
+            None => language.t("nasChecking").to_owned(),
+        }
+    });
+    for (index, line) in lines.into_iter().enumerate() {
+        out.text(
+            line,
+            Rect::new(644., y + index as f32 * 30., 1110., 26.),
+            text(17., 450, 0.),
+            c(0xf5f5f5, 0.62),
+            false,
+        );
+    }
+}
+
 fn gradient_value_width(assets: &Assets, language: Language) -> f32 {
     ["stateOn", "gradientSubtle", "stateOff"]
         .into_iter()
@@ -2297,7 +2730,7 @@ fn gradient_value_width(assets: &Assets, language: Language) -> f32 {
 }
 
 fn rotation_value_width(assets: &Assets, language: Language) -> f32 {
-    ["stateOn", "stateOff"]
+    ["stateOff", "rotationStart", "rotationQuarter"]
         .into_iter()
         .map(|key| assets.width(language.t(key), text(18.4, 450, 0.)))
         .fold(0., f32::max)
@@ -2308,14 +2741,12 @@ fn row(out: &mut Scene, state: &State, assets: &Assets, row: Row<'_>) {
     let focused = state.focus == row.target;
     let radius = if row.description.is_some() { 20. } else { 48. };
     if focused {
-        out.draw
-            .push(Draw::Glass(row.rect, radius, c(0xe5ebf0, 1.)));
-        out.border(row.rect, radius, 1.5, c(0xffffff, 0.7));
+        out.focused_surface(row.rect, radius);
     } else {
         settings_surface(out, row.rect, radius);
     }
     let color = if focused {
-        c(0x2c2c2c, 1.)
+        out.focused_ink(0x2c2c2c)
     } else {
         c(0xeeeeee, 0.73)
     };
@@ -2326,7 +2757,7 @@ fn row(out: &mut Scene, state: &State, assets: &Assets, row: Row<'_>) {
             icon,
             Rect::new(x, row.rect.y + (row.rect.h - 23.2) / 2., 23.2, 23.2),
             if focused {
-                c(0x444444, 1.)
+                out.focused_ink(0x444444)
             } else {
                 c(0xe4e4e4, 0.61)
             },
@@ -2339,11 +2770,12 @@ fn row(out: &mut Scene, state: &State, assets: &Assets, row: Row<'_>) {
         } else {
             (row.rect.h - 29.12) / 2.
         };
-    let compact_value_width = matches!(
-        row.target,
-        Target::WallpaperCycle | Target::WallpaperGradient
-    )
-    .then(|| rotation_value_width(assets, state.preferences.language));
+    let compact_value_width = match row.target {
+        Target::WallpaperCycle => Some(rotation_value_width(assets, state.preferences.language)),
+        Target::WallpaperGradient => Some(gradient_value_width(assets, state.preferences.language)),
+        Target::WallpaperSource => Some(source_value_width(assets, state.preferences.language)),
+        _ => None,
+    };
     let right_inset = if let Some(width) = compact_value_width {
         width + 24.2 + 24.
     } else if row.value.is_some() {
@@ -2384,7 +2816,7 @@ fn row(out: &mut Scene, state: &State, assets: &Assets, row: Row<'_>) {
             ),
             text(15.2, 400, 0.).leading(1.5),
             if focused {
-                c(0x555555, 1.)
+                out.focused_ink(0x555555)
             } else {
                 c(0xf5f5f5, 0.56)
             },
@@ -2403,7 +2835,7 @@ fn row(out: &mut Scene, state: &State, assets: &Assets, row: Row<'_>) {
             ),
             text(18.4, 450, 0.).right(),
             if focused {
-                c(0x444444, 1.)
+                out.focused_ink(0x444444)
             } else {
                 c(0xeeeeee, 0.73)
             },
@@ -2421,7 +2853,7 @@ fn row(out: &mut Scene, state: &State, assets: &Assets, row: Row<'_>) {
                 18.4,
             ),
             if focused {
-                c(0x444444, 1.)
+                out.focused_ink(0x444444)
             } else {
                 c(0xe4e4e4, 0.61)
             },
@@ -2906,13 +3338,14 @@ fn settings_sidebar(out: &mut Scene, state: &State, assets: &Assets) {
             "system",
             "apps",
             "inputs",
+            "appearance",
         ][index];
         let label = language.t(key);
         let rect = Rect::new(160., 164.8 + position as f32 * 84., 403.2, 72.);
         let focused = state.focus == Target::Sidebar(index);
         out.pill(rect, focused, state.section == index);
         let color = if focused {
-            c(0x2c2c2c, 1.)
+            out.focused_ink(0x2c2c2c)
         } else if state.section == index {
             WHITE
         } else {
@@ -2930,6 +3363,9 @@ fn settings_sidebar(out: &mut Scene, state: &State, assets: &Assets) {
                 ]),
                 Some(Subpage::DateFormat) => {
                     Some(vec![language.t("greeting"), language.t("dateFormat")])
+                }
+                Some(Subpage::GreetingStyle) => {
+                    Some(vec![language.t("greeting"), language.t("style")])
                 }
                 Some(Subpage::ClockFormat) => {
                     Some(vec![language.t("clock"), language.t("clockFormat")])
@@ -3164,7 +3600,27 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
             }
             return;
         }
+        if let Subpage::HaEntity(widget) = subpage {
+            ha_entity_picker(out, state, assets, *widget);
+            if let Some(opened) = state.panel_started {
+                out.fade(start, (opened.elapsed().as_secs_f32() / 0.15).min(1.), 1.);
+            }
+            return;
+        }
         let options: Vec<(&str, Option<&str>, bool)> = match subpage {
+            Subpage::GreetingStyle => crate::greetings::GreetingStyle::ALL
+                .into_iter()
+                .map(|style| {
+                    (
+                        language.t(style.label_key()),
+                        Some(language.t(match style {
+                            crate::greetings::GreetingStyle::Classic => "greetingClassicHint",
+                            crate::greetings::GreetingStyle::Rude => "greetingRudeHint",
+                        })),
+                        style == state.preferences.greeting_style,
+                    )
+                })
+                .collect(),
             Subpage::DateFormat => crate::model::DateFormat::ALL
                 .iter()
                 .map(|format| {
@@ -3250,7 +3706,7 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
             | Subpage::Market(_) => {
                 unreachable!()
             }
-            Subpage::WidgetPosition(_) => unreachable!(),
+            Subpage::WidgetPosition(_) | Subpage::HaEntity(_) => unreachable!(),
             Subpage::Language => Language::ALL
                 .into_iter()
                 .map(|option| (option.name(), None, option == language))
@@ -3425,6 +3881,12 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
                 + 111.6)
                 .ceil()
                 .min(520.);
+            let source_label = language.t("wallpaperSource");
+            let source_width = (assets.width(source_label, text(20.8, 550, -0.02))
+                + source_value_width(assets, language)
+                + 111.6)
+                .ceil()
+                .min(360.);
             row(
                 out,
                 state,
@@ -3433,16 +3895,16 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
                     target: Target::WallpaperCycle,
                     rect: Rect::new(1760. - cycle_width, 164.8, cycle_width, 64.),
                     title: cycle_label,
-                    icon: Some(if state.preferences.wallpaper_cycle {
-                        "refresh"
-                    } else {
-                        "refresh-off"
-                    }),
-                    value: Some(language.t(if state.preferences.wallpaper_cycle {
-                        "stateOn"
-                    } else {
-                        "stateOff"
-                    })),
+                    icon: Some(
+                        if state.preferences.wallpaper_cycle
+                            || state.preferences.wallpaper_random_start
+                        {
+                            "refresh"
+                        } else {
+                            "refresh-off"
+                        },
+                    ),
+                    value: Some(language.t(rotation_key(&state.preferences))),
                     description: None,
                     selected: false,
                     chevron: false,
@@ -3526,9 +3988,28 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
                 }
                 out.control(Target::Background(index), rect, true);
             }
+            let rows = state.background_count().div_ceil(3) as f32;
+            let below = 252.8 + rows * 226.5 + 4. - s;
+            row(
+                out,
+                state,
+                assets,
+                Row {
+                    target: Target::WallpaperSource,
+                    rect: Rect::new(640., below, source_width, 64.),
+                    title: source_label,
+                    icon: Some("tv"),
+                    value: Some(language.t(state.preferences.wallpaper_source.label_key())),
+                    description: None,
+                    selected: false,
+                    chevron: false,
+                },
+            );
+            background_info(out, state, below + 84.);
             out.draw.extend(actions);
         }
         INPUTS_SECTION => inputs_settings(out, state, assets),
+        crate::state::APPEARANCE_SECTION => appearance_settings(out, state, assets),
         WIDGETS_SECTION => {
             widget_grid(out, state, assets, None);
             let shortcuts_width = (assets.width(language.t("shortcuts"), text(20.8, 550, -0.02))
@@ -3674,6 +4155,20 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
                 ),
                 (5, language.t("quitApp"), "power", None, false),
                 (16, language.t("attributions"), "copyright", None, false),
+                (
+                    crate::state::PHONE_SETUP_ROW,
+                    language.t("phoneSetup"),
+                    "globe",
+                    None,
+                    true,
+                ),
+                (
+                    crate::state::RESET_ROW,
+                    language.t("deleteAllData"),
+                    "circle-minus",
+                    None,
+                    false,
+                ),
             ]
             .into_iter()
             .enumerate()
@@ -4075,6 +4570,106 @@ fn market_settings(out: &mut Scene, state: &State, assets: &Assets, kind: HomeWi
     }
 }
 
+/// Settings › Appearance: accent swatches, then where the accent is used.
+fn appearance_settings(out: &mut Scene, state: &State, assets: &Assets) {
+    use crate::appearance::{GRADIENTS, SOLIDS, swatch_colors, swatch_name};
+    use crate::state::{ACCENT_FOCUS_ROW, ACCENT_HEADLINE_ROW, ACCENT_NAV_ROW};
+    let language = state.preferences.language;
+    let s = state.scroll;
+    let current = state.preferences.accent.swatch();
+    let label = |out: &mut Scene, key: &str, y: f32| {
+        out.text(
+            language.t(key),
+            Rect::new(644., y - s, 600., 26.),
+            text(16., 600, 0.1),
+            c(0xf5f5f5, 0.6),
+            false,
+        );
+    };
+    label(out, "accentColors", 166.);
+    label(out, "accentGradients", 346.);
+    let size = 92.;
+    let pitch = 122.;
+    let rows = [
+        (0..=SOLIDS.len()).collect::<Vec<_>>(),
+        (1 + SOLIDS.len()..1 + SOLIDS.len() + GRADIENTS.len()).collect(),
+    ];
+    for (row_index, swatches) in rows.iter().enumerate() {
+        let y = 204. + row_index as f32 * 180. - s;
+        for (column, index) in swatches.iter().copied().enumerate() {
+            let rect = Rect::new(644. + column as f32 * pitch, y, size, size);
+            out.shadow(rect, size / 2., 14., 3., 0.18);
+            match swatch_colors(index) {
+                Some((a, b)) => {
+                    out.draw
+                        .push(Draw::DiagonalShape(rect, size / 2., 0., c(a, 1.), c(b, 1.)))
+                }
+                None => {
+                    out.glass(rect, size / 2.);
+                    out.border(rect, size / 2., 1.5, c(0xffffff, 0.22));
+                    out.text(
+                        language.t("stateOff"),
+                        Rect::new(rect.x, rect.y + size / 2. - 12., size, 24.),
+                        text(17., 600, 0.),
+                        c(0xeeeeee, 0.8),
+                        true,
+                    );
+                }
+            }
+            if index == current {
+                let check = Rect::new(rect.x + size - 26., rect.y + size - 26., 24., 24.);
+                out.shape(check, 12., c(0xf3f3f3, 1.));
+                out.icon(assets, "check", check.inset(4.), c(0x333333, 1.));
+            }
+            let focused = state.focus == Target::Accent(index);
+            if focused {
+                out.border(rect.inset(-6.), size / 2. + 6., 3.2, c(0xf0f0f0, 1.));
+            }
+            if focused || index == current {
+                let name = if index == 0 {
+                    language.t("accentOff")
+                } else {
+                    swatch_name(index)
+                };
+                out.text(
+                    name,
+                    Rect::new(rect.x - 20., rect.y + size + 12., size + 40., 22.),
+                    text(15., 500, 0.),
+                    c(0xffffff, if focused { 0.95 } else { 0.6 }),
+                    true,
+                );
+            }
+            out.control(Target::Accent(index), rect.inset(-8.), true);
+        }
+    }
+    let on_off = |on: bool| language.t(if on { "stateOn" } else { "stateOff" });
+    let accent = &state.preferences.accent;
+    for (position, (index, key, on)) in [
+        (ACCENT_FOCUS_ROW, "accentFocus", accent.use_focus),
+        (ACCENT_NAV_ROW, "accentButtons", accent.use_nav),
+        (ACCENT_HEADLINE_ROW, "accentHeadline", accent.use_headline),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        row(
+            out,
+            state,
+            assets,
+            Row {
+                target: Target::Setting(index),
+                rect: Rect::new(640., 560. + position as f32 * 84. - s, 1120., 72.),
+                title: language.t(key),
+                icon: None,
+                value: Some(on_off(on)),
+                description: None,
+                selected: false,
+                chevron: false,
+            },
+        );
+    }
+}
+
 fn greeting_settings(out: &mut Scene, state: &State, assets: &Assets) {
     let language = state.preferences.language;
     let editing = state.text_input_active() && state.keyboard_field == TextField::GreetingName;
@@ -4085,6 +4680,12 @@ fn greeting_settings(out: &mut Scene, state: &State, assets: &Assets) {
     };
     let (name, _) = assets.fit_line(&value, text(18.4, 450, 0.), 170., 18.4);
     for (index, (target, title, value, chevron)) in [
+        (
+            Target::GreetingStyle,
+            "style",
+            language.t(state.preferences.greeting_style.label_key()),
+            true,
+        ),
         (
             Target::DateToggle,
             "date",
@@ -4879,12 +5480,17 @@ fn update_confirmation(out: &mut Scene, state: &State, assets: &Assets) {
 fn delete_confirmation(out: &mut Scene, state: &State, assets: &Assets, id: &str) {
     let language = state.preferences.language;
     let background = matches!(state.overlay, Some(Overlay::BackgroundDelete { .. }));
-    let deleting = if background {
+    let reset = matches!(state.overlay, Some(Overlay::ResetData));
+    let deleting = if reset {
+        false
+    } else if background {
         state.deleting_wallpaper.as_deref() == Some(id)
     } else {
         state.uninstalling.as_deref() == Some(id)
     };
-    let warning_key = if background {
+    let warning_key = if reset {
+        "deleteAllWarning"
+    } else if background {
         "deleteBackgroundWarning"
     } else {
         "deleteAppWarning"
@@ -4894,7 +5500,9 @@ fn delete_confirmation(out: &mut Scene, state: &State, assets: &Assets, id: &str
     } else {
         "deletingApp"
     };
-    let delete_key = if background {
+    let delete_key = if reset {
+        "deleteAllData"
+    } else if background {
         "deleteBackground"
     } else {
         "deleteApp"
@@ -5482,11 +6090,11 @@ mod tests {
                     _ => None,
                 })
                 .unwrap();
-            let state_label =
-                state
-                    .preferences
-                    .language
-                    .t(if enabled { "stateOn" } else { "stateOff" });
+            let state_label = state.preferences.language.t(if enabled {
+                "rotationQuarter"
+            } else {
+                "stateOff"
+            });
             let (value, style) = scene
                 .draw
                 .iter()

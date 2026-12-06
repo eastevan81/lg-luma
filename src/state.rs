@@ -13,7 +13,15 @@ pub const WIDGETS_SECTION: usize = 2;
 pub const SYSTEM_SECTION: usize = 3;
 pub const APPS_SECTION: usize = 4;
 pub const INPUTS_SECTION: usize = 5;
-pub const SECTION_COUNT: usize = 6;
+pub const APPEARANCE_SECTION: usize = 6;
+pub const SECTION_COUNT: usize = 7;
+/// Appearance toggles: accent on focus rings, on focused buttons, on the greeting headline.
+pub const ACCENT_FOCUS_ROW: usize = 30;
+pub const ACCENT_NAV_ROW: usize = 31;
+pub const ACCENT_HEADLINE_ROW: usize = 32;
+/// System rows: phone setup (Home Assistant, NAS) and delete all data.
+pub const PHONE_SETUP_ROW: usize = 40;
+pub const RESET_ROW: usize = 41;
 pub const SETTINGS_ORDER: [usize; SECTION_COUNT] = [
     0,
     APPS_SECTION,
@@ -21,6 +29,7 @@ pub const SETTINGS_ORDER: [usize; SECTION_COUNT] = [
     1,
     WIDGETS_SECTION,
     SYSTEM_SECTION,
+    APPEARANCE_SECTION,
 ];
 pub const SETTINGS_BOTTOM_PADDING: f32 = 64.;
 pub const SETTINGS_LIST_BOTTOM_PADDING: f32 = 48.;
@@ -105,6 +114,7 @@ pub enum Target {
     DateToggle,
     GreetingName,
     GreetingNameReset,
+    GreetingStyle,
     DateFormat,
     ClockFormat,
     ClockTimeFormat,
@@ -146,6 +156,9 @@ pub enum Target {
     TileTest(String),
     TileRemove(String),
     TileEditor,
+    WallpaperSource,
+    /// Appearance swatch: 0 is off, then solids, then gradients.
+    Accent(usize),
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -179,20 +192,44 @@ pub struct Control {
 
 #[derive(Clone, Debug)]
 pub enum Overlay {
-    UpdateConfirmation { version: String },
+    UpdateConfirmation {
+        version: String,
+    },
     Inputs,
     Settings,
-    Options { id: String, restore: Target },
-    Delete { id: String, restore: Target },
-    Recents { restore: Target },
+    Options {
+        id: String,
+        restore: Target,
+    },
+    Delete {
+        id: String,
+        restore: Target,
+    },
+    Recents {
+        restore: Target,
+    },
     Keyboard,
     SystemKeyboard,
     WallpaperUpload,
     TileEditor,
-    BackgroundOptions { id: String, restore: Target },
-    BackgroundDelete { id: String, restore: Target },
-    WidgetOptions { cell: usize },
-    WidgetCatalog { cell: usize, restore: Target },
+    PhoneSetup,
+    /// Confirmation before Settings › System › Delete all data.
+    ResetData,
+    BackgroundOptions {
+        id: String,
+        restore: Target,
+    },
+    BackgroundDelete {
+        id: String,
+        restore: Target,
+    },
+    WidgetOptions {
+        cell: usize,
+    },
+    WidgetCatalog {
+        cell: usize,
+        restore: Target,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -200,6 +237,7 @@ pub enum Subpage {
     Market(HomeWidget),
     WidgetPosition(HomeWidget),
     Greeting,
+    GreetingStyle,
     DateFormat,
     Weather,
     Shortcuts,
@@ -208,6 +246,8 @@ pub enum Subpage {
     TimeFormat,
     Input(String),
     InputIcons(String),
+    /// Entity picker of a Home Assistant widget.
+    HaEntity(HomeWidget),
     WeatherLocation,
     Temperature,
     WeatherStyle,
@@ -248,6 +288,12 @@ pub enum Effect {
     Launch(String),
     Uninstall(String),
     DeleteWallpaper(String),
+    /// Download a random NAS picture as the background.
+    NasPick,
+    /// Remove every preference, upload and cache of this launcher.
+    DeleteAllData,
+    /// Phone setup saved new connection details: check them.
+    ConnectionsChanged,
     /// Uploads from before the subtle gradient get their variant in the background.
     PrepareSubtleWallpapers,
     Recent {
@@ -318,6 +364,22 @@ pub struct State {
     pub update: crate::update::InstallStatus,
     pub panel_started: Option<Instant>,
     pub weather: weather::Weather,
+    pub greetings: crate::greetings::Engine,
+    /// Uploaded backgrounds' size and the volume's free space.
+    pub wallpaper_storage: Option<(u64, Option<u64>)>,
+    /// How the current background arrived: source, milliseconds until drawn, name.
+    pub wallpaper_load: Option<(&'static str, u64, String)>,
+    /// A background change waiting for its first draw: started, source, name.
+    pub wallpaper_pending: Option<(Instant, &'static str, String)>,
+    /// Prepared NAS pictures (current and the one it may fade from).
+    pub nas_wallpapers: Vec<crate::wallpapers::Wallpaper>,
+    /// Last NAS check or pick: picture count, or what went wrong.
+    pub nas_status: Option<Result<usize, String>>,
+    pub nas_busy: bool,
+    pub ha: crate::home_assistant::HaState,
+    pub phone_setup: Option<Result<crate::companion::Session, String>>,
+    /// Effects for workers the generic effect handler does not own (NAS, reset).
+    pub deferred: Vec<Effect>,
     pub keyboard_field: TextField,
     pub input_name: String,
     pub recents: crate::recents::Recents,
@@ -378,6 +440,16 @@ impl State {
             update: crate::update::InstallStatus::default(),
             panel_started: None,
             weather: weather::Weather::default(),
+            greetings: crate::greetings::Engine::default(),
+            wallpaper_storage: None,
+            wallpaper_load: None,
+            wallpaper_pending: None,
+            nas_wallpapers: vec![],
+            nas_status: None,
+            nas_busy: false,
+            ha: crate::home_assistant::HaState::default(),
+            phone_setup: None,
+            deferred: vec![],
             markets: crate::markets::Markets::default(),
             active_weather: HomeWidget::Weather,
             widget_position_cell: 0,
@@ -1229,11 +1301,12 @@ impl State {
             .filter(|id| self.deleting_wallpaper.as_deref() != Some(*id))
             .map(str::to_owned)
             .collect();
-        let next = crate::wallpaper_cycle::next(&ids, &self.preferences.background);
+        let next = crate::wallpaper_cycle::random(&ids, &self.preferences.background);
         self.preferences.wallpaper_changed = now;
         let Some(id) = next else {
             return false;
         };
+        self.wallpaper_pending = Some((Instant::now(), "TV", String::new()));
         if self.preferences.reduced_motion {
             self.previous_background = None;
         } else {
@@ -1243,6 +1316,57 @@ impl State {
         self.preferences.background = id;
         self.dirty = true;
         true
+    }
+
+    /// A new random background from the chosen source. TV pictures change at once; a NAS
+    /// picture is requested from the NAS worker (the returned effect).
+    pub fn pick_wallpaper(&mut self, now: u64) -> Vec<Effect> {
+        use crate::model::WallpaperSource;
+        let nas = self.preferences.webdav.configured()
+            && !self.nas_busy
+            && match self.preferences.wallpaper_source {
+                WallpaperSource::Tv => false,
+                WallpaperSource::Nas => true,
+                WallpaperSource::Mixed => {
+                    self.wallpapers.is_empty() || crate::wallpaper_cycle::coin()
+                }
+            };
+        if nas {
+            self.preferences.wallpaper_changed = now;
+            self.nas_busy = true;
+            self.wallpaper_pending = Some((Instant::now(), "NAS", String::new()));
+            return vec![Effect::NasPick];
+        }
+        if self.cycle_wallpaper(now) {
+            vec![Effect::Save]
+        } else {
+            vec![]
+        }
+    }
+
+    /// A NAS picture is ready: show it.
+    pub fn nas_ready(&mut self, item: crate::wallpapers::Wallpaper, name: String) {
+        self.nas_busy = false;
+        let id = item.id.clone();
+        self.nas_wallpapers
+            .retain(|known| known.directory.exists() && known.id != id);
+        self.nas_wallpapers.push(item);
+        while self.nas_wallpapers.len() > 2 {
+            self.nas_wallpapers.remove(0);
+        }
+        if self.preferences.reduced_motion {
+            self.previous_background = None;
+        } else {
+            self.previous_background = Some((self.preferences.background.clone(), Instant::now()));
+            self.background_fade = CYCLE_FADE;
+        }
+        self.preferences.background = id;
+        if let Some((started, source, _)) = self.wallpaper_pending.take() {
+            self.wallpaper_pending = Some((started, source, name));
+        } else {
+            self.wallpaper_pending = Some((Instant::now(), "NAS", name));
+        }
+        self.dirty = true;
     }
 
     pub fn background_id(&self, index: usize) -> Option<&str> {
@@ -1384,6 +1508,7 @@ impl State {
                 .map_or(Target::Sidebar(APPS_SECTION), |app| {
                     Target::App(app.id.clone())
                 }),
+            APPEARANCE_SECTION => Target::Accent(self.preferences.accent.swatch()),
             SYSTEM_SECTION if self.available_update.is_some() => Target::InstallUpdate,
             SYSTEM_SECTION => Target::CheckUpdates,
             _ => Target::Setting(1),
@@ -1406,9 +1531,16 @@ impl State {
             Some(Subpage::Greeting) => {
                 Target::WidgetCell(self.preferences.greeting_position.cell())
             }
+            Some(Subpage::HaEntity(widget)) => {
+                Target::WidgetCell(self.preferences.widget_position(widget).cell())
+            }
             Some(Subpage::DateFormat) => {
                 self.subpage = Some(Subpage::Greeting);
                 Target::DateFormat
+            }
+            Some(Subpage::GreetingStyle) => {
+                self.subpage = Some(Subpage::Greeting);
+                Target::GreetingStyle
             }
             Some(Subpage::Weather) => {
                 Target::WidgetCell(self.preferences.widget_position(self.active_weather).cell())
@@ -1766,6 +1898,7 @@ impl State {
                 }
                 Some(Subpage::Market(kind)) => Some(&[Target::MarketSymbol(kind)]),
                 Some(Subpage::Greeting) => Some(&[
+                    Target::GreetingStyle,
                     Target::DateToggle,
                     Target::DateFormat,
                     Target::GreetingName,
@@ -1810,6 +1943,7 @@ impl State {
                             Target::ClockFormat
                                 | Target::ClockTimeFormat
                                 | Target::DateFormat
+                                | Target::GreetingStyle
                                 | Target::GreetingName
                                 | Target::WeatherLocation
                                 | Target::WeatherTemperature
@@ -1840,6 +1974,8 @@ impl State {
                     Some(Subpage::InputIcons(_)) => crate::model::INPUT_ICONS.len() + 1,
                     Some(Subpage::Language) => Language::ALL.len(),
                     Some(Subpage::DateFormat) => crate::model::DateFormat::ALL.len(),
+                    Some(Subpage::GreetingStyle) => crate::greetings::GreetingStyle::ALL.len(),
+                    Some(Subpage::HaEntity(_)) => self.ha.entities.len().max(1),
                     _ => 3,
                 };
                 match direction {
@@ -2155,6 +2291,8 @@ impl State {
                                 Target::Background((index + 3).min(self.background_count() - 1)),
                                 controls,
                             );
+                        } else {
+                            self.focus(Target::WallpaperSource, controls);
                         }
                         return vec![];
                     }
@@ -2167,6 +2305,20 @@ impl State {
                     Direction::Up => self.focus(Target::SettingsMenu, controls),
                     Direction::Left => self.focus(Target::Sidebar(1), controls),
                     Direction::Right => self.focus(Target::WallpaperGradient, controls),
+                }
+                return vec![];
+            }
+            if self.focus == Target::WallpaperSource {
+                match direction {
+                    Direction::Up => {
+                        let count = self.background_count();
+                        self.focus(
+                            Target::Background(count.saturating_sub(1) / 3 * 3),
+                            controls,
+                        );
+                    }
+                    Direction::Left => self.focus(Target::Sidebar(1), controls),
+                    Direction::Down | Direction::Right => {}
                 }
                 return vec![];
             }
@@ -2752,6 +2904,18 @@ impl State {
                 self.focus = Target::CloseDialog;
                 self.pressed = None;
             }
+            Target::WallpaperSource => {
+                use crate::model::WallpaperSource;
+                let all = WallpaperSource::ALL;
+                let next = all[(all
+                    .iter()
+                    .position(|s| *s == self.preferences.wallpaper_source)
+                    .unwrap_or(0)
+                    + 1)
+                    % all.len()];
+                self.preferences.wallpaper_source = next;
+                return vec![Effect::Save, Effect::ConnectionsChanged];
+            }
             Target::TvSettings => {
                 if matches!(self.overlay, Some(Overlay::Settings)) {
                     self.back();
@@ -2887,6 +3051,16 @@ impl State {
                 self.preferences.show_date = !self.preferences.show_date;
                 return vec![Effect::Save];
             }
+            Target::GreetingStyle => {
+                self.subpage = Some(Subpage::GreetingStyle);
+                self.focus = Target::Choice(usize::from(
+                    self.preferences.greeting_style == crate::greetings::GreetingStyle::Rude,
+                ));
+                self.scroll = 0.;
+                if !self.preferences.reduced_motion {
+                    self.panel_started = Some(Instant::now());
+                }
+            }
             Target::DateFormat => {
                 self.subpage = Some(Subpage::DateFormat);
                 self.focus = Target::Choice(self.preferences.date_format.index());
@@ -3006,10 +3180,29 @@ impl State {
                     HomeWidget::Greeting => Subpage::Greeting,
                     HomeWidget::Weather => Subpage::Weather,
                     HomeWidget::Crypto | HomeWidget::Stocks => Subpage::Market(widget),
+                    HomeWidget::HomeAssistant(_) => Subpage::HaEntity(widget),
                     _ => unreachable!(),
                 });
                 self.focus = match widget.kind() {
-                    HomeWidget::Greeting => Target::DateToggle,
+                    HomeWidget::HomeAssistant(_) => {
+                        let current = match widget {
+                            HomeWidget::HomeAssistant(i) => self
+                                .preferences
+                                .ha_widgets
+                                .get(usize::from(i))
+                                .map(|config| config.entity_id.clone())
+                                .unwrap_or_default(),
+                            _ => String::new(),
+                        };
+                        Target::Choice(
+                            self.ha
+                                .sorted()
+                                .iter()
+                                .position(|entity| entity.id == current)
+                                .unwrap_or(0),
+                        )
+                    }
+                    HomeWidget::Greeting => Target::GreetingStyle,
                     HomeWidget::Weather => Target::WeatherLocation,
                     HomeWidget::Crypto | HomeWidget::Stocks => Target::MarketSymbol(widget),
                     _ => unreachable!(),
@@ -3157,8 +3350,38 @@ impl State {
                 self.subpage = None;
                 self.focus = self.section_entry();
             }
+            Target::Accent(index) => {
+                if self.preferences.accent.swatch() == index {
+                    return vec![];
+                }
+                self.preferences.accent.choose(index);
+                return vec![Effect::Save];
+            }
             Target::Setting(index) => {
                 match index {
+                    PHONE_SETUP_ROW => {
+                        self.phone_setup = None;
+                        self.overlay = Some(Overlay::PhoneSetup);
+                        self.focus = Target::CloseDialog;
+                        self.pressed = None;
+                        return vec![];
+                    }
+                    RESET_ROW => {
+                        self.overlay = Some(Overlay::ResetData);
+                        self.focus = Target::CancelDelete;
+                        self.pressed = None;
+                        self.pointer = false;
+                        return vec![];
+                    }
+                    ACCENT_FOCUS_ROW => {
+                        self.preferences.accent.use_focus = !self.preferences.accent.use_focus
+                    }
+                    ACCENT_NAV_ROW => {
+                        self.preferences.accent.use_nav = !self.preferences.accent.use_nav
+                    }
+                    ACCENT_HEADLINE_ROW => {
+                        self.preferences.accent.use_headline = !self.preferences.accent.use_headline
+                    }
                     14 => {
                         self.preferences.show_drawer_app_names =
                             !self.preferences.show_drawer_app_names
@@ -3257,8 +3480,15 @@ impl State {
                 self.options();
             }
             Target::WallpaperCycle => {
-                self.preferences.wallpaper_cycle = !self.preferences.wallpaper_cycle;
-                self.preferences.wallpaper_changed = unix_now();
+                // Off → at start → at start and every 15 minutes → off.
+                let p = &mut self.preferences;
+                (p.wallpaper_random_start, p.wallpaper_cycle) =
+                    match (p.wallpaper_random_start, p.wallpaper_cycle) {
+                        (false, false) => (true, false),
+                        (true, false) => (true, true),
+                        _ => (false, false),
+                    };
+                p.wallpaper_changed = unix_now();
                 return vec![Effect::Save];
             }
             Target::WallpaperGradient => {
@@ -3380,6 +3610,23 @@ impl State {
                     Some(Subpage::TimeFormat) => self.preferences.show_seconds = index == 1,
                     Some(Subpage::DateFormat) => {
                         self.preferences.date_format = crate::model::DateFormat::ALL[index.min(3)];
+                    }
+                    Some(Subpage::GreetingStyle) => {
+                        self.preferences.greeting_style =
+                            crate::greetings::GreetingStyle::ALL[index.min(1)];
+                    }
+                    Some(Subpage::HaEntity(widget)) => {
+                        let Some(entity) = self.ha.sorted().get(index).map(|e| e.id.clone()) else {
+                            return vec![];
+                        };
+                        if let crate::model::HomeWidget::HomeAssistant(i) = widget
+                            && let Some(config) =
+                                self.preferences.ha_widgets.get_mut(usize::from(i))
+                        {
+                            config.entity_id = entity;
+                        }
+                        self.close_subpage();
+                        return vec![Effect::Save];
                     }
                     Some(Subpage::InputIcons(id)) => {
                         let icon = if index == 0 {
@@ -3545,6 +3792,11 @@ impl State {
             }
             Target::CancelDelete => return self.back(),
             Target::ConfirmDelete => {
+                if matches!(self.overlay, Some(Overlay::ResetData)) {
+                    self.overlay = None;
+                    self.focus = Target::Setting(RESET_ROW);
+                    return vec![Effect::DeleteAllData];
+                }
                 if let Some(Overlay::BackgroundDelete { id, .. }) = self.overlay.clone() {
                     if self.can_delete_background(&id) && self.deleting_wallpaper.is_none() {
                         if crate::wallpapers::valid_id(&id) {
@@ -3644,6 +3896,17 @@ impl State {
             if matches!(overlay, Overlay::TileEditor) {
                 self.tile_editor = None;
                 self.focus = Target::TileEditor;
+                self.pressed = None;
+                return vec![];
+            }
+            if matches!(overlay, Overlay::PhoneSetup) {
+                self.phone_setup = None;
+                self.focus = Target::Setting(PHONE_SETUP_ROW);
+                self.pressed = None;
+                return vec![];
+            }
+            if matches!(overlay, Overlay::ResetData) {
+                self.focus = Target::Setting(RESET_ROW);
                 self.pressed = None;
                 return vec![];
             }

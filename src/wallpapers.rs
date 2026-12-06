@@ -20,7 +20,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MAX_BODY: usize = 12 * 1024 * 1024;
+const MAX_BODY: usize = 16 * 1024 * 1024;
 const MAX_WALLPAPERS: usize = 20;
 const SESSION_TIME: Duration = Duration::from_secs(600);
 const SESSION_REQUEST_LIMIT: usize = 64;
@@ -42,6 +42,15 @@ pub struct Wallpaper {
 }
 
 impl Wallpaper {
+    /// A prepared NAS picture in its cache directory.
+    pub fn remote(id: String, directory: PathBuf) -> Self {
+        Self {
+            has_original: directory.join("original.jpg").is_file(),
+            has_subtle: directory.join(SUBTLE).is_file(),
+            id,
+            directory,
+        }
+    }
     pub fn unshaded_image(&self) -> String {
         // Preserve full resolution for older uploads without an unshaded original.
         self.directory
@@ -89,6 +98,13 @@ pub fn valid_id(id: &str) -> bool {
 
 pub enum Event {
     Catalog(Vec<Wallpaper>),
+    /// Bytes used by uploaded backgrounds, and bytes free on that volume.
+    Storage {
+        used: u64,
+        free: Option<u64>,
+    },
+    /// Every upload removed (Settings › System › Delete all data).
+    Cleared(Result<(), String>),
     Deleted(String, Result<(), String>),
     Session(u64, Result<Session, String>),
     Ended(u64),
@@ -102,6 +118,7 @@ enum Command {
     },
     /// Give older uploads their subtle variant (they predate it).
     PrepareSubtle,
+    DeleteAll,
 }
 
 pub struct Service {
@@ -164,6 +181,23 @@ impl Service {
     /// Prepares the subtle variant of uploads that lack it, then reports the catalog again.
     pub fn prepare_subtle(&self) {
         let _ = self.wake.send(Command::PrepareSubtle);
+    }
+
+    /// The next event other than a storage report (tests read events in order).
+    #[cfg(test)]
+    pub fn next_event(&self, timeout: Duration) -> Result<Event, mpsc::RecvTimeoutError> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            match self.receiver.recv_timeout(left)? {
+                Event::Storage { .. } => {}
+                event => return Ok(event),
+            }
+        }
+    }
+
+    pub fn delete_all(&self) {
+        let _ = self.wake.send(Command::DeleteAll);
     }
 }
 
@@ -245,6 +279,59 @@ fn catalog(directory: &Path) -> Vec<Wallpaper> {
     result
 }
 
+/// Total size of the files below `path`, two directory levels deep.
+pub fn directory_size(path: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(path) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .take(4096)
+        .map(|entry| match entry.metadata() {
+            Ok(meta) if meta.is_file() => meta.len(),
+            Ok(meta) if meta.is_dir() => fs::read_dir(entry.path())
+                .map(|inner| {
+                    inner
+                        .flatten()
+                        .take(64)
+                        .filter_map(|file| file.metadata().ok())
+                        .filter(|meta| meta.is_file())
+                        .map(|meta| meta.len())
+                        .sum()
+                })
+                .unwrap_or(0),
+            _ => 0,
+        })
+        .sum()
+}
+
+/// Free bytes on the volume holding `path` (or its nearest existing parent).
+pub fn free_space(path: &Path) -> Option<u64> {
+    #[cfg(all(feature = "webos", unix))]
+    {
+        let existing = path.ancestors().find(|p| p.exists())?;
+        let c_path = std::ffi::CString::new(existing.as_os_str().as_encoded_bytes()).ok()?;
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) } != 0 {
+            return None;
+        }
+        #[allow(clippy::unnecessary_cast)]
+        Some(stat.f_bavail as u64 * stat.f_frsize as u64)
+    }
+    #[cfg(not(all(feature = "webos", unix)))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+fn storage(directory: &Path) -> Event {
+    Event::Storage {
+        used: directory_size(directory),
+        free: free_space(directory),
+    }
+}
+
 fn delete_wallpaper(directory: &Path, id: &str, selected: &str) -> Result<(), String> {
     if id == selected || !valid_id(id) || !real_directory(directory) {
         return Err("Background cannot be deleted".into());
@@ -318,7 +405,7 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<(), String> {
 
 fn decode(bytes: &[u8]) -> Result<image::RgbImage, String> {
     if bytes.len() > MAX_BODY {
-        return Err("Image exceeds 12 MiB".into());
+        return Err("Image exceeds 16 MiB".into());
     }
     let format = image::guess_format(bytes).map_err(|_| "Choose a JPEG, PNG or WebP image")?;
     if !matches!(
@@ -329,32 +416,56 @@ fn decode(bytes: &[u8]) -> Result<image::RgbImage, String> {
     }
     let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(1920);
-    limits.max_image_height = Some(1080);
-    limits.max_alloc = Some(32 * 1024 * 1024);
+    limits.max_image_width = Some(3840);
+    limits.max_image_height = Some(2160);
+    limits.max_alloc = Some(96 * 1024 * 1024);
     reader.limits(limits);
     let mut decoder = reader
         .into_decoder()
         .map_err(|e| format!("Invalid image: {e}"))?;
     use image::ImageDecoder;
-    if decoder.dimensions() != (1920, 1080) {
-        return Err("Crop the image to 1920 × 1080 before uploading".into());
+    let size = decoder.dimensions();
+    if size != (1920, 1080) && size != (3840, 2160) {
+        return Err("Crop the image to 3840 × 2160 or 1920 × 1080 before uploading".into());
     }
     let orientation = decoder.orientation().map_err(|e| e.to_string())?;
     let mut image = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     image.apply_orientation(orientation);
-    if image.width() != 1920 || image.height() != 1080 {
+    if (image.width(), image.height()) != size {
         return Err("Unsupported image orientation".into());
     }
-    // Composite alpha against the launcher's base instead of exposing transparent pixels as black.
+    Ok(flatten(&image))
+}
+
+/// Composite alpha against the launcher's base instead of exposing transparent pixels as black.
+fn flatten(image: &image::DynamicImage) -> image::RgbImage {
     let rgba = image.to_rgba8();
-    Ok(image::RgbImage::from_fn(1920, 1080, |x, y| {
+    image::RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
         let p = rgba.get_pixel(x, y).0;
         let alpha = p[3] as f32 / 255.;
         image::Rgb(std::array::from_fn(|i| {
             (p[i] as f32 * alpha + [23., 25., 28.][i] * (1. - alpha)).round() as u8
         }))
-    }))
+    })
+}
+
+/// Any picture (e.g. from the NAS): fill 16:9 and scale down to 3840 × 2160, or to
+/// 1920 × 1080 when smaller. Pictures are never scaled up beyond 1080p's width.
+pub fn cover(image: &image::DynamicImage) -> image::RgbImage {
+    let (w, h) = (image.width().max(1), image.height().max(1));
+    // Largest centred 16:9 region.
+    let (cw, ch) = if u64::from(w) * 9 > u64::from(h) * 16 {
+        ((u64::from(h) * 16 / 9) as u32, h)
+    } else {
+        (w, (u64::from(w) * 9 / 16) as u32)
+    };
+    let cropped = image.crop_imm((w - cw) / 2, (h - ch) / 2, cw.max(1), ch.max(1));
+    let (tw, th) = if cw >= 3840 {
+        (3840, 2160)
+    } else {
+        (1920, 1080)
+    };
+    flatten(&cropped.resize_exact(tw, th, image::imageops::FilterType::Triangle))
 }
 
 fn shade(image: &mut image::RgbImage) {
@@ -368,12 +479,16 @@ fn shade(image: &mut image::RgbImage) {
         (0.85, [23., 25., 29.], 0.92157),
         (1., [23., 25., 29.], 0.96078),
     ];
+    let (last_x, last_y) = (
+        (image.width() - 1).max(1) as f32,
+        (image.height() - 1).max(1) as f32,
+    );
     for (x, y, pixel) in image.enumerate_pixels_mut() {
-        let y = y as f32 / 1079.;
+        let y = y as f32 / last_y;
         let pair = stops.windows(2).find(|s| y <= s[1].0).unwrap();
         let t = (y - pair[0].0) / (pair[1].0 - pair[0].0);
         let alpha = pair[0].2 * (1. - t) + pair[1].2 * t;
-        let horizontal = 0.42 * (1. - x as f32 / (1919. * 0.75)).max(0.);
+        let horizontal = 0.42 * (1. - x as f32 / (last_x * 0.75)).max(0.);
         for i in 0..3 {
             let base = pixel[i] as f32 * 0.92 + [23., 25., 28.][i] * 0.08;
             let base = base * (1. - horizontal) + [17., 20., 23.][i] * horizontal;
@@ -468,7 +583,82 @@ fn store(directory: &Path, bytes: &[u8], valid: impl Fn() -> bool) -> Result<Wal
     if catalog(directory).len() >= MAX_WALLPAPERS {
         return Err("The wallpaper gallery is full (20 images)".into());
     }
-    let mut image = decode(bytes)?;
+    let full = decode(bytes)?;
+    let id = format!("custom-{}", random_id()?);
+    write_item(directory, id, full, valid)
+}
+
+/// A picture from the NAS, prepared like an upload into the NAS cache directory, which keeps
+/// only the newest few.
+pub fn prepare_remote(directory: &Path, bytes: &[u8]) -> Result<Wallpaper, String> {
+    let format = image::guess_format(bytes).map_err(|_| "Not a JPEG, PNG or WebP picture")?;
+    if !matches!(
+        format,
+        image::ImageFormat::Jpeg | image::ImageFormat::Png | image::ImageFormat::WebP
+    ) {
+        return Err("Not a JPEG, PNG or WebP picture".into());
+    }
+    let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(12_000);
+    limits.max_image_height = Some(12_000);
+    limits.max_alloc = Some(320 * 1024 * 1024);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+    use image::ImageDecoder;
+    let orientation = decoder.orientation().map_err(|e| e.to_string())?;
+    let mut image = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    image.apply_orientation(orientation);
+    let full = cover(&image);
+    drop(image);
+    if let Some(parent) = directory.parent()
+        && !parent.exists()
+    {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    create_directory(directory)?;
+    // Keep the two newest: the current picture and the one it may still be fading from.
+    let mut old: Vec<_> = fs::read_dir(directory)
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter(|entry| entry.file_name().to_string_lossy().starts_with("nas-"))
+                .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+                .collect()
+        })
+        .unwrap_or_default();
+    old.sort();
+    for (_, path) in old.iter().rev().skip(1) {
+        let _ = fs::remove_dir_all(path);
+    }
+    let id = format!("nas-{}", random_id()?);
+    write_item(directory, id, full, || true)
+}
+
+fn write_item(
+    directory: &Path,
+    id: String,
+    full: image::RgbImage,
+    valid: impl Fn() -> bool,
+) -> Result<Wallpaper, String> {
+    // 4K pictures also keep @2x variants, used when the TV draws at 3840 × 2160.
+    let uhd = full.width() >= 3840;
+    let mut variants = Vec::new();
+    let mut image = if uhd {
+        let base =
+            image::imageops::resize(&full, 1920, 1080, image::imageops::FilterType::Lanczos3);
+        variants.push(("original@2x.jpg", jpeg(&full, 92)?));
+        let mut photo = full.clone();
+        shade_photo(&mut photo);
+        variants.push(("subtle@2x.jpg", jpeg(&photo, 92)?));
+        drop(photo);
+        let mut shaded = full;
+        shade(&mut shaded);
+        variants.push(("wallpaper@2x.jpg", jpeg(&shaded, 92)?));
+        base
+    } else {
+        full
+    };
     let original = jpeg(&image, 94)?;
     let mut photo = image.clone();
     shade_photo(&mut photo);
@@ -491,7 +681,6 @@ fn store(directory: &Path, bytes: &[u8], valid: impl Fn() -> bool) -> Result<Wal
         return Err("Invalid wallpaper storage parent".into());
     }
     create_directory(directory)?;
-    let id = format!("custom-{}", random_id()?);
     let staging = directory.join(format!(".{id}"));
     create_directory(&staging)?;
     let item = Wallpaper {
@@ -505,6 +694,9 @@ fn store(directory: &Path, bytes: &[u8], valid: impl Fn() -> bool) -> Result<Wal
         write_new(&staging.join("original.jpg"), &original)?;
         write_new(&staging.join("thumbnail.jpg"), &thumbnail)?;
         write_new(&staging.join(SUBTLE), &subtle)?;
+        for (name, bytes) in &variants {
+            write_new(&staging.join(name), bytes)?;
+        }
         // Derive from the final JPEG bytes, just like legacy rendering, without
         // adding blur/decode work to the SDL thread on the next app start.
         for (name, bytes) in [
@@ -546,6 +738,9 @@ fn store(directory: &Path, bytes: &[u8], valid: impl Fn() -> bool) -> Result<Wal
             "original.glass.png",
             "subtle.glass.png",
             "metadata.json",
+            "original@2x.jpg",
+            "subtle@2x.jpg",
+            "wallpaper@2x.jpg",
         ] {
             let _ = fs::remove_file(staging.join(file));
         }
@@ -561,15 +756,26 @@ fn worker(
     updates: &mpsc::Receiver<Command>,
     loopback_only: bool,
 ) {
-    if sender.send(Event::Catalog(catalog(directory))).is_err() {
+    let report = || {
+        sender.send(Event::Catalog(catalog(directory))).is_ok()
+            && sender.send(storage(directory)).is_ok()
+    };
+    if !report() {
         return;
     }
     let update = |command| match command {
         Command::Wake => true,
         Command::Delete { id, selected } => {
             let result = delete_wallpaper(directory, &id, &selected);
-            sender.send(Event::Deleted(id, result)).is_ok()
-                && sender.send(Event::Catalog(catalog(directory))).is_ok()
+            sender.send(Event::Deleted(id, result)).is_ok() && report()
+        }
+        Command::DeleteAll => {
+            let result = if real_directory(directory) {
+                fs::remove_dir_all(directory).map_err(|e| e.to_string())
+            } else {
+                Ok(())
+            };
+            sender.send(Event::Cleared(result)).is_ok() && report()
         }
         Command::PrepareSubtle => {
             let missing: Vec<_> = catalog(directory)
@@ -642,7 +848,7 @@ fn worker(
                     };
                     match serve(&mut stream, &address.to_string(), &token, directory, valid) {
                         Ok(true) => {
-                            if sender.send(Event::Catalog(catalog(directory))).is_err() {
+                            if !report() {
                                 return;
                             }
                         }
@@ -671,7 +877,7 @@ fn request(
     valid: &impl Fn() -> bool,
     deadline: Instant,
 ) -> Result<Request, String> {
-    crate::companion::request(reader, valid, deadline, MAX_BODY, "Image exceeds 12 MiB")
+    crate::companion::request(reader, valid, deadline, MAX_BODY, "Image exceeds 16 MiB")
 }
 
 fn serve(

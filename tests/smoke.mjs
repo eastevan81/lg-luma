@@ -710,12 +710,14 @@ try {
   );
   assert.equal(gradientEnabled.preferences.wallpaper_gradient, true);
   assert.equal(gradientEnabled.preferences.subtle_photo_gradient, false);
+  // Rotation: off → at start → at start and every 15 minutes.
   const cycleEnabled = await scenario(
     'wallpaper-cycle-enabled',
-    `${backgroundsPage},up,right,right,enter`,
+    `${backgroundsPage},up,right,right,enter,enter`,
   );
   assert.equal(cycleEnabled.subpage, null);
   assert.equal(cycleEnabled.focus, 'WallpaperCycle');
+  assert.equal(cycleEnabled.preferences.wallpaper_random_start, true);
   assert.equal(cycleEnabled.preferences.wallpaper_cycle, true);
   assert.ok(cycleEnabled.ui_text.includes('Rotation'));
   const cycledAfterRestart = await scenario('wallpaper-cycle-restart', 'down');

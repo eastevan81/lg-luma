@@ -25,6 +25,8 @@ fn configured() -> State {
             temperature: 14.2,
             code: 2,
             is_day: true,
+            wind_speed: 0.,
+            temperature_3h_ago: None,
         },
     });
     state.preferences.weather_location = Some(location);

@@ -4,8 +4,10 @@ mod app_artwork;
 #[cfg_attr(not(target_arch = "arm"), allow(dead_code))]
 #[path = "app-subscription.rs"]
 mod app_subscription;
+mod appearance;
 mod branding;
 mod companion;
+mod connections;
 mod damage;
 mod diagnostics;
 mod egl_damage;
@@ -14,8 +16,10 @@ mod font;
 mod font_metrics;
 mod gamepad;
 mod glass_backdrop;
+mod greetings;
 #[cfg(any(test, all(feature = "webos", target_os = "linux", target_arch = "arm")))]
 mod helper_lifecycle;
+mod home_assistant;
 mod i18n;
 #[path = "input-refresh.rs"]
 mod input_refresh;
@@ -44,6 +48,7 @@ mod wallpapers;
 mod weather;
 #[path = "weather-service.rs"]
 mod weather_service;
+mod webdav;
 mod webhook;
 #[cfg(all(feature = "webos", any(target_os = "linux", test)))]
 #[path = "webos-compat.rs"]
@@ -410,6 +415,9 @@ fn effects(
 ) -> bool {
     for effect in effects {
         match effect {
+            effect @ (Effect::NasPick | Effect::DeleteAllData | Effect::ConnectionsChanged) => {
+                state.deferred.push(effect)
+            }
             Effect::Save => {
                 if let Err(error) = storage::save(preferences, &state.preferences) {
                     eprintln!("{error}");
@@ -674,6 +682,66 @@ fn weather_tick(
     }
 }
 
+/// Choose the Rude greeting for the primary weather reading; true when preferences changed.
+fn greeting_tick(state: &mut State, now: OffsetDateTime) -> bool {
+    if state.preferences.greeting_style != greetings::GreetingStyle::Rude {
+        if state.greetings.current.is_some() {
+            state.greetings = greetings::Engine::default();
+            state.dirty = true;
+        }
+        return false;
+    }
+    let reading = state
+        .preferences
+        .weather_location
+        .as_ref()
+        .and_then(|place| {
+            state
+                .weather
+                .cache
+                .as_ref()
+                .filter(|cache| cache.key == place.key())
+                .map(|cache| (cache.reading, cache.updated_at))
+        });
+    let before = state.greetings.current.clone();
+    let day =
+        (now.unix_timestamp() + i64::from(now.offset().whole_seconds())).div_euclid(86_400) as i32;
+    let save = state.greetings.sync(
+        &mut state.preferences.weather_day_history,
+        reading,
+        now.unix_timestamp(),
+        day,
+        now.hour(),
+    );
+    if state.greetings.current != before {
+        state.dirty = true;
+    }
+    save
+}
+
+/// Settings › System › Delete all data: everything this launcher stored next to its
+/// preferences. Uploaded backgrounds are removed by their worker.
+fn delete_app_data(preferences: &std::path::Path, directory: &std::path::Path) {
+    let stem = preferences
+        .file_name()
+        .map(|name| name.to_string_lossy().trim_end_matches(".json").to_owned())
+        .unwrap_or_default();
+    let _ = std::fs::remove_file(preferences);
+    if let Ok(entries) = std::fs::read_dir(directory) {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = entry.path();
+            if !stem.is_empty() && name.starts_with(&format!("{stem}.")) {
+                let _ = std::fs::remove_file(&path);
+            } else if ["icon-cache", "shader-cache", "image-cache", "nas-cache"]
+                .contains(&name.as_str())
+            {
+                let _ = std::fs::remove_dir_all(&path);
+            }
+        }
+    }
+}
+
 fn scripted_click(
     sdl: &sdl2::Sdl,
     window: &sdl2::video::Window,
@@ -870,6 +938,18 @@ fn run() -> Result<(), String> {
         wallpaper_service.prepare_subtle();
     }
     let mut tile_editor_service = tile_editor::Service::new(!webos && !options.script.is_empty())?;
+    let mut phone_setup_service = connections::Service::new(!webos && !options.script.is_empty())?;
+    let data_directory = preferences_path
+        .parent()
+        .unwrap_or(std::path::Path::new("."))
+        .to_path_buf();
+    let nas_cache = data_directory.join("nas-cache");
+    let mut webdav_service = webdav::Service::new(nas_cache.clone())?;
+    let mut ha_service = home_assistant::Service::new()?;
+    state.nas_wallpapers = webdav::cached(&nas_cache);
+    if state.preferences.webdav.configured() && options.script.is_empty() {
+        webdav_service.send(webdav::Command::Check(state.preferences.webdav.clone()));
+    }
     if options.test_extra_apps > 0 {
         eprintln!(
             "Luma scroll preview: explicit {}-app expansion; preferences {}",
@@ -1239,7 +1319,8 @@ fn run() -> Result<(), String> {
     video.text_input().stop();
     let mut text_active = false;
     let mut initial_focus = options.script.is_empty();
-    let mut startup_cycle_pending = state.preferences.wallpaper_cycle;
+    let mut startup_cycle_pending =
+        state.preferences.wallpaper_cycle || state.preferences.wallpaper_random_start;
     let mut wallpapers_scanned = false;
     let launched = Instant::now();
     // When to ask for the inventory again after a failed load (State::inventory_failed).
@@ -1287,6 +1368,13 @@ fn run() -> Result<(), String> {
                     state.set_wallpapers(items);
                 }
                 wallpapers::Event::Deleted(id, result) => state.wallpaper_deleted(id, result),
+                wallpapers::Event::Storage { used, free } => {
+                    state.wallpaper_storage = Some((used, free));
+                    state.dirty = true;
+                }
+                wallpapers::Event::Cleared(Err(error)) => {
+                    eprintln!("Luma delete all data: {error}");
+                }
                 wallpapers::Event::Session(generation, result)
                     if generation == wallpaper_service.generation()
                         && matches!(state.overlay, Some(Overlay::WallpaperUpload)) =>
@@ -1355,7 +1443,7 @@ fn run() -> Result<(), String> {
         });
         let unix = state::unix_now();
         let startup_cycle = wallpaper_cycle::startup_due(
-            state.preferences.wallpaper_cycle,
+            state.preferences.wallpaper_cycle || state.preferences.wallpaper_random_start,
             startup_cycle_pending,
             wallpapers_scanned,
             launched.elapsed(),
@@ -1373,12 +1461,138 @@ fn run() -> Result<(), String> {
                     unix,
                 ))
         {
-            let cycled = state.cycle_wallpaper(unix);
+            let picked = state.pick_wallpaper(unix);
             if startup_cycle {
                 startup_cycle_pending = false;
             }
-            if cycled && let Err(error) = storage::save(&preferences_path, &state.preferences) {
-                eprintln!("{error}");
+            running &= effects(
+                picked,
+                &mut state,
+                &platform,
+                &preferences_path,
+                &weather_service,
+                &wallpaper_service,
+                &webhook_service,
+                &updates,
+            );
+        }
+        // Phone setup (Home Assistant and NAS details).
+        phone_setup_service.set_active(
+            running && focused && visible && matches!(state.overlay, Some(Overlay::PhoneSetup)),
+            connections::Connections {
+                home_assistant: state.preferences.home_assistant.clone(),
+                webdav: state.preferences.webdav.clone(),
+            },
+        );
+        while let Ok(event) = phone_setup_service.receiver.try_recv() {
+            match event {
+                connections::Event::Saved(saved) => {
+                    state.preferences.home_assistant = saved.home_assistant;
+                    state.preferences.webdav = saved.webdav;
+                    state.nas_status = None;
+                    state.dirty = true;
+                    if let Err(error) = storage::save(&preferences_path, &state.preferences) {
+                        eprintln!("{error}");
+                    }
+                    state.deferred.push(state::Effect::ConnectionsChanged);
+                    state.notify(state.preferences.language.t("phoneSetupSaved"));
+                }
+                connections::Event::Session(generation, result)
+                    if generation == phone_setup_service.generation()
+                        && matches!(state.overlay, Some(Overlay::PhoneSetup)) =>
+                {
+                    if let Err(error) = &result {
+                        eprintln!("Luma phone setup: {error}");
+                    }
+                    state.phone_setup = Some(result);
+                    state.dirty = true;
+                }
+                connections::Event::Ended(generation)
+                    if generation == phone_setup_service.generation()
+                        && matches!(state.overlay, Some(Overlay::PhoneSetup)) =>
+                {
+                    state.back();
+                }
+                _ => {}
+            }
+        }
+        // Home Assistant: connected while Home or the entity picker is on screen.
+        let picker_open = matches!(state.subpage, Some(state::Subpage::HaEntity(_)));
+        let watched: Vec<String> = state
+            .preferences
+            .ha_widgets
+            .iter()
+            .filter(|config| config.enabled && !config.entity_id.is_empty())
+            .map(|config| config.entity_id.clone())
+            .collect();
+        ha_service.sync(
+            (visible
+                && !scripted_input
+                && state.preferences.home_assistant.configured()
+                && (picker_open || !watched.is_empty()))
+            .then(|| (state.preferences.home_assistant.clone(), watched)),
+        );
+        while let Ok(event) = ha_service.receiver.try_recv() {
+            state.ha.accept(event);
+            state.dirty = true;
+        }
+        // NAS pictures.
+        while let Ok(event) = webdav_service.receiver.try_recv() {
+            match event {
+                webdav::Event::Ready { wallpaper, name } => {
+                    webdav_service.busy = false;
+                    state.nas_ready(wallpaper, name);
+                    state.nas_status = Some(Ok(state
+                        .nas_status
+                        .as_ref()
+                        .and_then(|s| s.as_ref().ok().copied())
+                        .unwrap_or(1)));
+                    if let Err(error) = storage::save(&preferences_path, &state.preferences) {
+                        eprintln!("{error}");
+                    }
+                }
+                webdav::Event::Listed(result) => {
+                    state.nas_status = Some(result);
+                    state.dirty = true;
+                }
+                webdav::Event::Failed(error) => {
+                    eprintln!("Luma NAS: {error}");
+                    webdav_service.busy = false;
+                    state.nas_busy = false;
+                    state.wallpaper_pending = None;
+                    state.nas_status = Some(Err(error));
+                    state.dirty = true;
+                }
+            }
+        }
+        for effect in std::mem::take(&mut state.deferred) {
+            match effect {
+                state::Effect::NasPick => webdav_service.send(webdav::Command::Pick {
+                    settings: state.preferences.webdav.clone(),
+                    exclude: String::new(),
+                }),
+                state::Effect::ConnectionsChanged => {
+                    ha_service.refresh();
+                    if state.preferences.webdav.configured() {
+                        webdav_service
+                            .send(webdav::Command::Check(state.preferences.webdav.clone()));
+                    }
+                }
+                state::Effect::DeleteAllData => {
+                    wallpaper_service.delete_all();
+                    delete_app_data(&preferences_path, &data_directory);
+                    let language = state.preferences.language;
+                    state.preferences = model::Preferences::default();
+                    state.greetings = greetings::Engine::default();
+                    state.nas_wallpapers.clear();
+                    state.nas_status = None;
+                    state.wallpaper_load = None;
+                    state.ha = home_assistant::HaState::default();
+                    state.previous_background = None;
+                    state.dirty = true;
+                    state.notify(language.t("allDataDeleted"));
+                }
+                _ => {}
             }
         }
         while let Ok(response) = updates.receiver.try_recv() {
@@ -1586,6 +1800,11 @@ fn run() -> Result<(), String> {
             &mut extra_weather_services,
             visible,
         );
+        if greeting_tick(&mut state, now)
+            && let Err(error) = storage::save(&preferences_path, &state.preferences)
+        {
+            eprintln!("{error}");
+        }
         state.dirty |= state.markets.tick(
             &market_service,
             &state.preferences,
@@ -2290,6 +2509,16 @@ fn run() -> Result<(), String> {
                     damage
                 });
                 renderer.render(&scene.draw, width, height, damage);
+                // Time from a background change to its first frame on screen.
+                if let Some((started, source, name)) = state.wallpaper_pending.clone()
+                    && (source != "NAS" || !state.nas_busy)
+                    && renderer.ready(&assets.background(&state, &state.preferences.background))
+                {
+                    state.wallpaper_load =
+                        Some((source, started.elapsed().as_millis() as u64, name));
+                    state.wallpaper_pending = None;
+                    state.dirty = true;
+                }
                 redrawn_total += renderer.stats().redrawn_fraction;
                 if verify_damage {
                     // Full frames give the baseline difference of the two drawing paths.

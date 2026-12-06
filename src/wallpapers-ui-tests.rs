@@ -126,6 +126,10 @@ fn cycling_button_toggles_on_off_without_opening_a_page_or_moving_controls() {
         state.preferences.language = language;
         let before = controls(&state);
         assert!(scene(&state).draw.iter().any(|draw| matches!(draw, Draw::TintedImage(path, ..) if path.ends_with("ui-icons/refresh-off.lvec"))));
+        // Off → at start → at start and every 15 minutes → off.
+        assert_eq!(state.activate(), vec![Effect::Save]);
+        assert!(state.preferences.wallpaper_random_start);
+        assert!(!state.preferences.wallpaper_cycle);
         assert_eq!(state.activate(), vec![Effect::Save]);
         assert!(state.preferences.wallpaper_cycle);
         assert!(state.preferences.wallpaper_changed > 0);
@@ -162,7 +166,7 @@ fn cycling_button_toggles_on_off_without_opening_a_page_or_moving_controls() {
             .iter()
             .find_map(|draw| match draw {
                 Draw::Text(label, rect, style, ..)
-                    if label == language.t("stateOn") && rect.x > button.x =>
+                    if label == language.t("rotationQuarter") && rect.x > button.x =>
                 {
                     Some((rect, style))
                 }
@@ -181,6 +185,7 @@ fn cycling_button_toggles_on_off_without_opening_a_page_or_moving_controls() {
         }
         assert_eq!(state.activate(), vec![Effect::Save]);
         assert!(!state.preferences.wallpaper_cycle);
+        assert!(!state.preferences.wallpaper_random_start);
     }
 }
 
@@ -277,7 +282,8 @@ fn cycling_uses_all_uploaded_ids_but_not_deleted_or_pending_deletion_entries() {
     state.deleting_wallpaper = None;
     state.preferences.background = "midnight".into();
     assert!(state.cycle_wallpaper(300));
-    assert_eq!(state.preferences.background, first.id);
+    // Random among the others.
+    assert_ne!(state.preferences.background, "midnight");
     state.preferences.background = "midnight".into();
     state.deleting_wallpaper = Some(first.id.clone());
     assert!(state.cycle_wallpaper(400));
@@ -309,6 +315,7 @@ fn automatic_changes_survive_saves_and_restart_and_manual_selection_resets_time(
     restored.set_wallpapers(vec![custom(1), custom(2)]);
     assert!(restored.cycle_wallpaper(200));
     assert_ne!(restored.preferences.background, rotated);
+    restored.preferences.background = custom(2).id;
     restored.open(2);
     restored.section = 1;
     restored.focus = Target::Background(0);
@@ -633,8 +640,12 @@ fn custom_gallery_navigation_reveals_whole_cards_in_incomplete_rows() {
     assert_eq!(state.focus, Target::Background(10));
     state.direction(Direction::Right, &controls(&state));
     assert_eq!(state.focus, Target::Background(10));
+    // Below the last row: the Source button, then back to the gallery.
     state.direction(Direction::Down, &controls(&state));
-    assert_eq!(state.focus, Target::Background(10));
+    assert_eq!(state.focus, Target::WallpaperSource);
+    state.direction(Direction::Up, &controls(&state));
+    assert_eq!(state.focus, Target::Background(9));
+    state.focus = Target::Background(10);
     state.direction(Direction::Up, &controls(&state));
     assert_eq!(state.focus, Target::Background(7));
     state.direction(Direction::Down, &controls(&state));

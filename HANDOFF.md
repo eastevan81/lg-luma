@@ -1,0 +1,76 @@
+# Handoff: Luma Custom 3.15.0 (branch `dev-3.15`)
+
+Personal fork of ecklf/lg-luma. App ID `com.east.luma`, title "Luma Custom", installs beside the
+stock Luma. `main` holds the working stage 1 (3.14.0) and the Homebrew feed in `repo/`. This branch
+holds all new features; it has **not** been built as an IPK or tested on the TV yet.
+
+## Rules from the owner
+
+- Rendering stays as in the original (4K when the TV gives a 4K drawable).
+- Never set it as startup/Home launcher automatically; Home Chooser must always be able to switch
+  back to the stock Luma.
+- Glasshouse runs on the TV (dashboard port 8080, MQTT bridge): don't touch it, its ports or folders.
+- Keep answers short. Personal data (tokens, passwords, IPs) never goes into the repo.
+
+## Setup
+
+Device and network details are not stored in this repository. Home Assistant and NAS details are
+entered on the TV through System › Phone setup.
+
+## Done on this branch (desktop-tested)
+
+1. Greetings: Settings › Widgets › Greeting › Style: Classic / Rude. Rude lines and rules ported
+   from funnymataleao/luma-webos-launcher 2.2.160 (`src/greetings.rs`, `src/greeting-phrases.md`).
+   Weather request now also asks for wind and the temperature 3 hours ago.
+2. Appearance: new last sidebar section. Off + 8 colours + 8 gradients (`src/appearance.rs`),
+   applied to focus rings, focused buttons and the greeting highlight (toggles). Renderer has a new
+   `Draw::DiagonalShape`.
+3. Backgrounds: Rotation button cycles Off → At start → At start + every 15 min (random picks).
+   Source button (below the gallery): TV / NAS / TV + NAS. Phone upload page: several pictures at
+   once (auto-centred) and 4K output; 4K uploads keep `@2x` variants. Storage used / free and last
+   load time + source shown below the gallery. Long-press OK menu (use / delete) was already there.
+4. NAS over WebDAV (`src/webdav.rs`): PROPFIND listing, random download, prepared into `nas-cache/`
+   (keeps 2). Videos from the NAS are **not** implemented.
+5. Home Assistant widget (`src/home_assistant.rs`): 1×1 widget, entity picker in Configure, live
+   state via WebSocket `subscribe_entities` (tungstenite added to Cargo.toml).
+6. System › Phone setup (`src/connections.rs`, `assets/phone-setup/`): QR page for HA URL/token and
+   NAS URL/user/password. Secrets are write-only.
+7. System › Delete all data, with confirmation.
+8. Updater checks `https://raw.githubusercontent.com/eastevan81/lg-luma/main/repo/repo.json` at
+   start, every 6 h and with the button.
+9. Strings in English and German; other languages show English for the new strings.
+
+Tests: `cargo test --workspace` 522 passed (incl. mock NAS and mock HA worker tests). Smoke tests
+weather/translations/startup/markets/brands pass. `tests/smoke.mjs` was updated for the 3-state
+rotation button but not re-run yet.
+
+## Still to do
+
+1. Re-run `xvfb-run -a node tests/smoke.mjs` (with `LIBGL_ALWAYS_SOFTWARE=1`).
+2. Build the TV IPK (see below), then `node tools/package.mjs`, `node tools/repository.mjs`,
+   `node tools/publish-repo.mjs` (copies IPK + feed into `repo/`).
+3. Give the IPK to the owner to test; only after OK merge to `main` and push, so the Homebrew feed
+   and in-app updater offer 3.15.0.
+4. Not done: NAS videos. Clippy (newer than the pinned 1.93) flags 3 spots in untouched upstream code.
+
+## Building without nix (what worked in a sandbox without static.rust-lang.org)
+
+```sh
+pnpm install --frozen-lockfile
+pnpm sdk                                  # downloads the webOS NDK from GitHub
+# woff2_decompress missing? a fontTools shim works:
+#   python3 -c "from fontTools.ttLib import woff2; woff2.decompress(src, dst)"
+pnpm assets
+# armv7 rust-std unavailable via rustup? Build std from source:
+#   put rust-lang/rust `library/` (matching rustc version tag, plus the backtrace submodule)
+#   at $(rustc --print sysroot)/lib/rustlib/src/rust/library
+export WEBOS_NDK=$PWD/.build/toolchain/arm-webos-linux-gnueabi_sdk-buildroot
+export RUSTC_BOOTSTRAP=1 CARGO_UNSTABLE_BUILD_STD=std,panic_unwind
+pnpm build
+node tools/package.mjs && node tools/repository.mjs && node tools/publish-repo.mjs
+```
+
+With a normal setup (`rustup target add armv7-unknown-linux-gnueabi`, or `nix develop`) the two
+`build-std` variables are not needed.
+
+Desktop preview/tests need SDL2 (`apt install libsdl2-dev`) and Xvfb.

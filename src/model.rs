@@ -360,6 +360,8 @@ pub enum HomeWidget {
     ExtraWeather(u8),
     ExtraCrypto(u8),
     ExtraStocks(u8),
+    /// One Home Assistant entity; every instance lives in `Preferences::ha_widgets`.
+    HomeAssistant(u8),
 }
 
 impl HomeWidget {
@@ -368,17 +370,24 @@ impl HomeWidget {
             Self::ExtraWeather(_) => Self::Weather,
             Self::ExtraCrypto(_) => Self::Crypto,
             Self::ExtraStocks(_) => Self::Stocks,
+            Self::HomeAssistant(_) => Self::HomeAssistant(0),
             kind => kind,
         }
     }
 
-    pub const ALL: [Self; 4] = [Self::Greeting, Self::Weather, Self::Crypto, Self::Stocks];
+    pub const ALL: [Self; 5] = [
+        Self::Greeting,
+        Self::Weather,
+        Self::Crypto,
+        Self::Stocks,
+        Self::HomeAssistant(0),
+    ];
 
     pub fn span(self) -> (u8, u8) {
         match self.kind() {
             Self::Greeting => (4, 1),
             Self::Weather => (2, 2),
-            Self::Crypto | Self::Stocks => (1, 1),
+            Self::Crypto | Self::Stocks | Self::HomeAssistant(_) => (1, 1),
             _ => unreachable!(),
         }
     }
@@ -389,6 +398,7 @@ impl HomeWidget {
             Self::Greeting => "greeting",
             Self::Crypto => "crypto",
             Self::Stocks => "stocks",
+            Self::HomeAssistant(_) => "homeAssistant",
             _ => unreachable!(),
         }
     }
@@ -400,11 +410,12 @@ impl HomeWidget {
                 Self::Weather => 0,
                 Self::Crypto => 0,
                 Self::Stocks => 1,
+                Self::HomeAssistant(_) => 2,
                 _ => unreachable!(),
             },
             row: match self.kind() {
                 Self::Weather => 1,
-                Self::Crypto | Self::Stocks => 2,
+                Self::Crypto | Self::Stocks | Self::HomeAssistant(_) => 2,
                 _ => 0,
             },
         }
@@ -549,6 +560,76 @@ pub struct Preferences {
     pub subtle_photo_gradient: bool,
     /// Unix seconds of the last automatic or chosen wallpaper change, for the timed modes.
     pub wallpaper_changed: u64,
+    /// Pick a random background each time the launcher starts (TV start).
+    pub wallpaper_random_start: bool,
+    pub wallpaper_source: WallpaperSource,
+    pub webdav: WebDavSettings,
+    pub home_assistant: HomeAssistantSettings,
+    /// Home Assistant entity widgets, 1×1 each.
+    pub ha_widgets: Vec<HaWidgetSettings>,
+    pub greeting_style: crate::greetings::GreetingStyle,
+    pub weather_day_history: Vec<crate::greetings::DayRecord>,
+    pub accent: crate::appearance::Accent,
+}
+
+/// Where random and rotating backgrounds come from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WallpaperSource {
+    #[default]
+    Tv,
+    Nas,
+    Mixed,
+}
+
+impl WallpaperSource {
+    pub const ALL: [Self; 3] = [Self::Tv, Self::Nas, Self::Mixed];
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Tv => "sourceTv",
+            Self::Nas => "sourceNas",
+            Self::Mixed => "sourceMixed",
+        }
+    }
+}
+
+/// A WebDAV folder of pictures, e.g. on a Synology NAS. Entered from the phone page.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct WebDavSettings {
+    /// Folder URL, e.g. http://192.168.1.20:5005/photo/TV
+    pub url: String,
+    pub username: String,
+    pub password: String,
+}
+
+impl WebDavSettings {
+    pub fn configured(&self) -> bool {
+        !self.url.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct HomeAssistantSettings {
+    /// Base URL, e.g. http://homeassistant.local:8123
+    pub url: String,
+    /// Long-lived access token; only stored on the TV.
+    pub token: String,
+}
+
+impl HomeAssistantSettings {
+    pub fn configured(&self) -> bool {
+        !self.url.is_empty() && !self.token.is_empty()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(default)]
+pub struct HaWidgetSettings {
+    pub enabled: bool,
+    pub position: WidgetPosition,
+    pub entity_id: String,
 }
 
 impl Default for Preferences {
@@ -601,6 +682,14 @@ impl Default for Preferences {
             wallpaper_gradient: true,
             subtle_photo_gradient: false,
             wallpaper_changed: 0,
+            wallpaper_random_start: false,
+            wallpaper_source: WallpaperSource::default(),
+            webdav: WebDavSettings::default(),
+            home_assistant: HomeAssistantSettings::default(),
+            ha_widgets: vec![],
+            greeting_style: crate::greetings::GreetingStyle::default(),
+            weather_day_history: vec![],
+            accent: crate::appearance::Accent::default(),
         }
     }
 }
@@ -612,6 +701,7 @@ impl Preferences {
             .chain((0..self.extra_crypto.len()).map(|i| HomeWidget::ExtraCrypto(i as u8)))
             .chain((0..self.extra_stocks.len()).map(|i| HomeWidget::ExtraStocks(i as u8)))
             .chain((0..self.extra_weather.len()).map(|i| HomeWidget::ExtraWeather(i as u8)))
+            .chain((1..self.ha_widgets.len()).map(|i| HomeWidget::HomeAssistant(i as u8)))
             .collect()
     }
 
@@ -668,6 +758,9 @@ impl Preferences {
                 HomeWidget::Stocks if self.extra_stocks.len() < HOME_GRID_CELLS => {
                     Some(HomeWidget::ExtraStocks(self.extra_stocks.len() as u8))
                 }
+                HomeWidget::HomeAssistant(_) if self.ha_widgets.len() < HOME_GRID_CELLS => {
+                    Some(HomeWidget::HomeAssistant(self.ha_widgets.len() as u8))
+                }
                 _ => None,
             })
     }
@@ -682,6 +775,12 @@ impl Preferences {
             }
             HomeWidget::ExtraStocks(i) if usize::from(i) == self.extra_stocks.len() => {
                 self.extra_stocks.push(Default::default())
+            }
+            HomeWidget::HomeAssistant(i) if usize::from(i) == self.ha_widgets.len() => {
+                self.ha_widgets.push(HaWidgetSettings {
+                    position: HomeWidget::HomeAssistant(0).default_position(),
+                    ..Default::default()
+                })
             }
             _ => {}
         }
@@ -767,6 +866,10 @@ impl Preferences {
             HomeWidget::ExtraWeather(i) => self.extra_weather[usize::from(i)].position,
             HomeWidget::ExtraCrypto(i) => self.extra_crypto[usize::from(i)].position,
             HomeWidget::ExtraStocks(i) => self.extra_stocks[usize::from(i)].position,
+            HomeWidget::HomeAssistant(i) => self
+                .ha_widgets
+                .get(usize::from(i))
+                .map_or(widget.default_position(), |s| s.position),
         }
     }
 
@@ -786,6 +889,10 @@ impl Preferences {
                 .is_some_and(|s| s.enabled),
             HomeWidget::ExtraStocks(i) => self
                 .extra_stocks
+                .get(usize::from(i))
+                .is_some_and(|s| s.enabled),
+            HomeWidget::HomeAssistant(i) => self
+                .ha_widgets
                 .get(usize::from(i))
                 .is_some_and(|s| s.enabled),
         }
@@ -817,6 +924,11 @@ impl Preferences {
             HomeWidget::ExtraWeather(i) => self.extra_weather[usize::from(i)].enabled = present,
             HomeWidget::ExtraCrypto(i) => self.extra_crypto[usize::from(i)].enabled = present,
             HomeWidget::ExtraStocks(i) => self.extra_stocks[usize::from(i)].enabled = present,
+            HomeWidget::HomeAssistant(i) => {
+                if let Some(config) = self.ha_widgets.get_mut(usize::from(i)) {
+                    config.enabled = present;
+                }
+            }
         }
     }
 
@@ -864,6 +976,11 @@ impl Preferences {
             HomeWidget::ExtraWeather(i) => self.extra_weather[usize::from(i)].position = position,
             HomeWidget::ExtraCrypto(i) => self.extra_crypto[usize::from(i)].position = position,
             HomeWidget::ExtraStocks(i) => self.extra_stocks[usize::from(i)].position = position,
+            HomeWidget::HomeAssistant(i) => {
+                if let Some(config) = self.ha_widgets.get_mut(usize::from(i)) {
+                    config.position = position;
+                }
+            }
         }
     }
 
@@ -1000,6 +1117,16 @@ impl Preferences {
         self.extra_crypto.truncate(HOME_GRID_CELLS);
         self.extra_stocks.truncate(HOME_GRID_CELLS);
         self.extra_weather.truncate(HOME_GRID_CELLS);
+        self.ha_widgets.truncate(HOME_GRID_CELLS);
+        for config in &mut self.ha_widgets {
+            if !(1..=255).contains(&config.entity_id.len())
+                || config.entity_id.contains(char::is_whitespace)
+            {
+                config.entity_id.clear();
+            }
+        }
+        self.accent.sanitize();
+        self.weather_day_history.truncate(14);
         for config in &mut self.extra_crypto {
             config.sanitize(HomeWidget::Crypto);
         }

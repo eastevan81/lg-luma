@@ -647,8 +647,7 @@ mod tests {
         }}]})
     }
 
-    const URL: &str =
-        "https://raw.githubusercontent.com/eastevan81/lg-luma/main/repo/com.east.luma_9.0.0_arm.ipk";
+    const URL: &str = "https://raw.githubusercontent.com/eastevan81/lg-luma/main/repo/com.east.luma_9.0.0_arm.ipk";
 
     #[test]
     fn attempt_paths_are_private_unique_and_results_are_terminal_only_when_finished() {

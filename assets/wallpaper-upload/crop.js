@@ -6,6 +6,11 @@ export function cropRect(width, height, zoom, horizontal, vertical) {
   return { x: (width - w) * horizontal, y: (height - h) * vertical, w, h };
 }
 
+/// 3840 × 2160 when the cropped region has the pixels for it, otherwise 1920 × 1080.
+export function outputSize(region) {
+  return region.w >= 3840 && region.h >= 2160 ? [3840, 2160] : [1920, 1080];
+}
+
 export function panPosition(position, delta, sourceExtent, cropExtent, previewExtent) {
   const range = sourceExtent - cropExtent;
   return range <= 0.001

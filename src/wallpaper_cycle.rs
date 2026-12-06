@@ -24,7 +24,28 @@ pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D
     })
 }
 
+fn random_u64() -> u64 {
+    let mut bytes = [0; 8];
+    let _ = getrandom::getrandom(&mut bytes);
+    u64::from_le_bytes(bytes)
+}
+
+/// A random background other than `current` (when there is another one).
+pub fn random(ids: &[String], current: &str) -> Option<String> {
+    let others: Vec<_> = ids.iter().filter(|id| *id != current).collect();
+    if others.is_empty() {
+        return None;
+    }
+    Some(others[(random_u64() % others.len() as u64) as usize].clone())
+}
+
+/// Heads or tails, for mixing TV and NAS pictures.
+pub fn coin() -> bool {
+    random_u64() & 1 == 1
+}
+
 /// Advance in gallery order and wrap; unavailable images are absent from `ids`.
+#[cfg(test)]
 pub fn next(ids: &[String], current: &str) -> Option<String> {
     let start = ids
         .iter()

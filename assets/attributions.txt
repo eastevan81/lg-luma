@@ -3,6 +3,14 @@ Luma — acknowledgements and third-party notices
 Luma is an independent project, not affiliated with LG, Apple or the other brands shown in the interface. Luma's original code and artwork are licensed under MIT.
 https://github.com/ecklf/lg-luma
 
+LUMA CUSTOM
+
+This build is a personal fork of Luma (MIT, © 2026 Luma contributors).
+https://github.com/eastevan81/lg-luma
+The Rude greeting lines and their weather rules, and the Appearance accent colours and gradients, are ported from luma-webos-launcher 2.2.160 by funnymataleao.
+MIT License, Copyright (c) 2026 Luma contributors.
+https://github.com/funnymataleao/luma-webos-launcher
+
 WEATHER ICONS
 
 Breezy Weather artwork — Breezy Weather contributors.
