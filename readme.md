@@ -1,4 +1,4 @@
-# Luma Custom
+# LumaEast
 
 A personal fork of [Luma](https://github.com/ecklf/lg-luma) (app ID `com.east.luma`, installs beside
 the stock Luma). Additions in this fork:
@@ -10,12 +10,17 @@ the stock Luma). Additions in this fork:
   widget shadow (soft shadow, outline, glow or glass card) and a 4K resolution setting
   (experimental, applied on restart).
 - Home: the dock shows only your favorites, centred, and switched-on inputs as tiles after a
-  divider (an input can be kept off Home and stays in the drawer).
+  divider (an input can be kept off Home). Connected inputs are the first tiles of the app drawer;
+  there are no input pills in the top corner. The clock menu has Next background.
+- Settings: long pages show a thin scroll bar that fades out.
 - Backgrounds: several uploads at once, 4K uploads, random picture at start or every 15 minutes
   (shuffled: every picture once before any repeats), pictures from a NAS over WebDAV (TV, NAS or
   both; folder browser; fill, fit or stretch), next picture, gradient dimming from 0 to 100 %,
   storage use and load time. HDR PNG screenshots (PQ / BT.2020) are tone mapped; downscaling uses
-  Lanczos. NAS videos as backgrounds are experimental and off by default.
+  Lanczos. Up to 20 NAS pictures are kept prepared on the TV, so the next one shows at once.
+  Fit shows black bars. NAS videos as backgrounds are experimental and off by default: the picture
+  stays until the video plays, a picture with the same name (clip.mp4, clip.jpg) is the start
+  frame, and a status line shows Starting, Playing or why it failed.
 - Home Assistant entity widgets with live state over the WebSocket API.
 - System › Phone setup for Home Assistant and NAS details, and System › Delete all data.
 - Updates come from this repository: Homebrew feed
@@ -203,7 +208,7 @@ No custom repository needs to be added manually.
 On your computer, replace `TV_IP`:
 
 ```sh
-scp -O dist/com.east.luma_3.16.0_arm.ipk root@TV_IP:/tmp/luma.ipk
+scp -O dist/com.east.luma_3.16.1_arm.ipk root@TV_IP:/tmp/luma.ipk
 ssh root@TV_IP
 ```
 
@@ -391,7 +396,7 @@ checksum-pinned SDL-webOS library; both downloads are cached under `.build/`.
 Output:
 
 ```text
-dist/com.east.luma_3.16.0_arm.ipk
+dist/com.east.luma_3.16.1_arm.ipk
 dist/sha256sums
 dist/repo.json
 dist/app-icon-large.png

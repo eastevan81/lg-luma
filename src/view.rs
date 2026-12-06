@@ -628,7 +628,13 @@ pub fn scene(state: &State, assets: &Assets, now: OffsetDateTime) -> Scene {
         });
     };
     if state.video.is_some() {
-        // The video plays beneath the transparent window: no picture on top of it.
+        // The video plays beneath the transparent window; the picture fades out above it.
+        if let Some(start) = state.video_started {
+            let alpha = 1. - (start.elapsed().as_secs_f32() / crate::state::VIDEO_FADE).min(1.);
+            if alpha > 0. {
+                background(&mut out, &state.preferences.background, alpha);
+            }
+        }
     } else if let Some((previous, start)) = &state.previous_background {
         background(&mut out, previous, 1.);
         let alpha = (start.elapsed().as_secs_f32() / state.background_fade).min(1.);
@@ -652,7 +658,7 @@ pub fn scene(state: &State, assets: &Assets, now: OffsetDateTime) -> Scene {
     let viewport = state.content_viewport();
     let main_bottom = viewport.y + viewport.h;
     if state.page == Page::Home {
-        out.draw.push(Draw::Clip(Some(viewport)));
+        out.draw.push(Draw::Clip(Some(home_clip(state))));
     }
     match state.page {
         Page::Home => home(&mut out, state, assets, now),
@@ -815,69 +821,7 @@ fn header(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) 
     // An exact-width box can wrap the last digit onto a hidden second line
     // after padding subtraction or tiny font-metric rounding differences.
     let clock_width = assets.width(&clock, text(24., 550, -0.02)).ceil() + 1. + 48.;
-    let inputs: Vec<_> = state
-        .inventory
-        .inputs
-        .iter()
-        // On Home the inputs are tiles in the dock instead.
-        .filter(|input| state.page != Page::Home && state.preferences.input_visible(input))
-        .collect();
-    let available = 1836. - clock_width - 32. - 84.;
-    let max_width = ((available - inputs.len().saturating_sub(1) as f32 * 10.)
-        / inputs.len().max(1) as f32)
-        .min(240.);
-    let mut x = 84.;
-    for input in inputs {
-        let target = Target::Input(input.id.clone());
-        let title = state.preferences.input_title(input);
-        let icon = format!(
-            "input-{}",
-            state
-                .preferences
-                .input_icon(&input.id)
-                .unwrap_or_else(|| input_icon(input, state.preferences.input_name(input)))
-        );
-        let icon_width = input_icon_width(&icon, 24.);
-        let progress = state.input_status_progress(&input.id);
-        // Keep label fitting independent of the animated status slot.
-        let label_width = assets
-            .width(title, text(20.8, 550, -0.02))
-            .min(max_width - icon_width - 56.);
-        let width = label_width + icon_width + 38. + 18. * progress;
-        let rect = Rect::new(x, 56., width, 48.);
-        let focused = state.focus == target;
-        out.pill(rect, focused, false);
-        let foreground = if focused { c(0x242424, 1.) } else { WHITE };
-        out.icon(
-            assets,
-            &icon,
-            Rect::new(x + 14. + (icon_width - 24.) / 2., 68., 24., 24.),
-            foreground,
-        );
-        let (label, style) = assets.fit_line(title, text(20.8, 550, -0.02), label_width, 14.);
-        let label_height = style.size * style.line_height;
-        out.text(
-            label,
-            Rect::new(
-                x + 24. + icon_width,
-                rect.y + (rect.h - label_height) / 2.,
-                label_width,
-                label_height,
-            ),
-            style,
-            foreground,
-            false,
-        );
-        if progress > 0.55 {
-            out.shape(
-                Rect::new(x + 34. + icon_width + label_width, 76., 8., 8.),
-                4.,
-                c(input_status_color(input), (progress - 0.55) / 0.45),
-            );
-        }
-        out.control(target, rect, false);
-        x += width + 10.;
-    }
+    // Inputs are tiles (in the Home dock and first in the app drawer), never header pills.
     let (target, rect, label) = (
         Target::SettingsMenu,
         Rect::new(1836. - clock_width, 48., clock_width, 64.),
@@ -906,7 +850,7 @@ fn corner_menu(out: &mut Scene, state: &State, assets: &Assets) {
     let language = state.preferences.language;
     if matches!(state.overlay, Some(Overlay::Settings)) {
         // Independent floating controls, not nested glass inside a glass panel.
-        let panel = Rect::new(1496., 132., 340., 156.);
+        let panel = Rect::new(1496., 132., 340., 240.);
         out.controls.clear();
         out.modal = Some(panel);
         for (index, (target, label, icon)) in [
@@ -916,6 +860,11 @@ fn corner_menu(out: &mut Scene, state: &State, assets: &Assets) {
                 "luma-mark",
             ),
             (Target::TvSettings, language.t("deviceSettings"), "settings"),
+            (
+                Target::NextBackground,
+                language.t("nextBackground"),
+                "refresh",
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -1470,10 +1419,9 @@ fn configured_widget_rect(state: &State, widget: HomeWidget, position: WidgetPos
 fn home_widgets(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) {
     let start = out.draw.len();
     for widget in state.preferences.widgets() {
-        let begin = out.draw.len();
         home_widget(out, state, assets, now, widget);
-        widget_shadow(out, state, begin);
     }
+    widget_shadow(out, state, assets, start);
     out.fade(start, 1. - state.drawer_progress(), 1.);
 }
 
@@ -2079,7 +2027,14 @@ fn favorites_dock(out: &mut Scene, state: &State, assets: &Assets) {
             input_tile(out, state, assets, input, rect);
         }
     }
-    out.draw.push(Draw::Clip(Some(state.content_viewport())));
+    out.draw.push(Draw::Clip(Some(home_clip(state))));
+}
+
+/// Home's drawing area: the full width from the top of the screen down to the content's end,
+/// so the greeting level with the clock and its shadow are never cut off.
+fn home_clip(state: &State) -> Rect {
+    let viewport = state.content_viewport();
+    Rect::new(0., 0., 1920., viewport.y + viewport.h)
 }
 
 /// A switched-on input in the dock: its icon, its name and a green dot with the port.
@@ -2693,10 +2648,29 @@ fn library_grid(out: &mut Scene, state: &State, assets: &Assets) {
     } else {
         usize::MAX
     };
+    // Connected inputs come first in the grid, then the apps.
+    let inputs = state.drawer_inputs();
+    let mut items: Vec<Result<&crate::model::Input, &crate::model::App>> =
+        inputs.into_iter().map(Ok).collect();
+    items.extend(apps.iter().copied().map(Err));
     let mut cards = Vec::new();
-    for row in apps.chunks(APPS_COLUMNS).take(rows) {
+    let mut input_tiles = Vec::new();
+    for row in items.chunks(APPS_COLUMNS).take(rows) {
         let row_height = FACE_HEIGHT;
-        for (column, app) in row.iter().enumerate() {
+        for (column, item) in row.iter().enumerate() {
+            let app = match item {
+                Ok(input) => {
+                    let rect = Rect::new(
+                        84. + column as f32 * GRID_PITCH,
+                        y - s + offset,
+                        270.,
+                        FACE_HEIGHT,
+                    );
+                    input_tiles.push((*input, rect, y - s));
+                    continue;
+                }
+                Err(app) => *app,
+            };
             let start = out.draw.len();
             let focused = tile(
                 out,
@@ -2725,6 +2699,12 @@ fn library_grid(out: &mut Scene, state: &State, assets: &Assets) {
             };
     }
     batch_cards(&mut out.draw, &cards);
+    for (input, rect, layout_y) in input_tiles {
+        input_tile(out, state, assets, input, rect);
+        if let Some(control) = out.controls.last_mut() {
+            control.rect.y = layout_y;
+        }
+    }
     out.draw.push(Draw::Clip(None));
 }
 
@@ -2847,6 +2827,19 @@ fn background_info(out: &mut Scene, state: &State, y: f32) {
         lines.push(language.t("nasLoading").to_owned());
     }
     lines.extend(nas_status_lines(state));
+    if let Some(status) = &state.video_status {
+        use crate::state::VideoStatus;
+        let name = |path: &str| crate::webdav::name(path).to_owned();
+        lines.push(match status {
+            VideoStatus::Starting(path) => {
+                language.format("videoStarting", &[("name", &name(path))])
+            }
+            VideoStatus::Playing(path) => language.format("videoPlaying", &[("name", &name(path))]),
+            VideoStatus::Failed(path, reason) => {
+                language.format("videoFailed", &[("name", &name(path)), ("reason", reason)])
+            }
+        });
+    }
     if let Some(error) = &state.nas_error {
         lines.push(format!("{}: {error}", language.t("sourceNas")));
     }
@@ -2875,6 +2868,8 @@ fn nas_status_lines(state: &State) -> Vec<String> {
                 "nasSummary",
                 &[
                     ("count", &catalog.pictures.len().to_string()),
+                    ("videos", &catalog.videos.len().to_string()),
+                    ("others", &catalog.others.to_string()),
                     ("folders", &(catalog.folders.len() + 1).to_string()),
                 ],
             );
@@ -3694,7 +3689,38 @@ fn attributions(out: &mut Scene, state: &State, assets: &Assets) {
 
 fn settings(out: &mut Scene, state: &State, assets: &Assets) {
     settings_content(out, state, assets);
+    scroll_bar(out, state);
     settings_sidebar(out, state, assets);
+}
+
+/// A thin bar at the right edge of a long settings page; it fades out when scrolling stops.
+fn scroll_bar(out: &mut Scene, state: &State) {
+    let alpha = state.scroll_bar_alpha();
+    if alpha <= 0.
+        || state.overlay.is_some()
+        || state.subpage == Some(crate::state::Subpage::Attributions)
+    {
+        return;
+    }
+    let (top, height, max) = state.scroll_range(&out.controls);
+    if max < 1. || height <= 0. {
+        return;
+    }
+    let thumb = (height * height / (height + max)).max(64.);
+    let y = top + (height - thumb) * (state.scroll / max).clamp(0., 1.);
+    let x = 1920. - 30.;
+    out.draw.push(Draw::Shape(
+        Rect::new(x, top, 6., height),
+        3.,
+        0.,
+        c(0xffffff, 0.08 * alpha),
+    ));
+    out.draw.push(Draw::Shape(
+        Rect::new(x, y, 6., thumb),
+        3.,
+        0.,
+        c(0xffffff, 0.55 * alpha),
+    ));
 }
 
 fn settings_sidebar(out: &mut Scene, state: &State, assets: &Assets) {
@@ -5079,8 +5105,8 @@ fn market_settings(out: &mut Scene, state: &State, assets: &Assets, kind: HomeWi
 fn appearance_settings(out: &mut Scene, state: &State, assets: &Assets) {
     use crate::appearance::{GRADIENTS, SOLIDS, swatch_colors, swatch_name};
     use crate::state::{
-        ACCENT_FOCUS_ROW, ACCENT_HEADLINE_ROW, ACCENT_NAV_ROW, RESOLUTION_ROW, SHADOW_STRENGTH_ROW,
-        WIDGET_SHADOW_ROW,
+        ACCENT_FOCUS_ROW, ACCENT_HEADLINE_ROW, ACCENT_NAV_ROW, NAS_POOL_ROW, RESOLUTION_ROW,
+        SHADOW_STRENGTH_ROW, WIDGET_SHADOW_ROW,
     };
     let language = state.preferences.language;
     let s = state.scroll;
@@ -5109,6 +5135,10 @@ fn appearance_settings(out: &mut Scene, state: &State, assets: &Assets) {
             out.shadow(rect, size / 2., 14., 3., 0.18);
             match swatch_colors(index) {
                 Some((a, b)) => {
+                    // A glass rim like the other settings controls, so dark colours still read.
+                    let rim = rect.inset(-5.);
+                    out.glass(rim, size / 2. + 5.);
+                    out.border(rim, size / 2. + 5., 1.5, c(0xffffff, 0.22));
                     out.draw
                         .push(Draw::DiagonalShape(rect, size / 2., 0., c(a, 1.), c(b, 1.)))
                 }
@@ -5177,6 +5207,11 @@ fn appearance_settings(out: &mut Scene, state: &State, assets: &Assets) {
         );
     }
     let preferences = &state.preferences;
+    let pool = if preferences.nas_pool == 0 {
+        language.t("stateOff").to_owned()
+    } else {
+        preferences.nas_pool.to_string()
+    };
     let strength = if preferences.widget_shadow.has_strength() {
         language.t(preferences.widget_shadow_strength.label_key())
     } else {
@@ -5205,12 +5240,18 @@ fn appearance_settings(out: &mut Scene, state: &State, assets: &Assets) {
             },
             Some(language.t("resolutionHint")),
         ),
+        (
+            NAS_POOL_ROW,
+            "nasPool",
+            pool.as_str(),
+            Some(language.t("nasPoolHint")),
+        ),
     ]
     .into_iter()
     .enumerate()
     {
         let height = if description.is_some() { 90.7 } else { 72. };
-        let y = 560. + 3. * 84. + 24. + [0., 84., 186.7][position] - s;
+        let y = 560. + 3. * 84. + 24. + [0., 84., 186.7, 289.4][position] - s;
         row(
             out,
             state,
@@ -6267,58 +6308,91 @@ fn full_screen_fill(draw: &Draw) -> bool {
     }
 }
 
-/// Helps a Home widget stand out from a bright background (Settings › Appearance).
-fn widget_shadow(out: &mut Scene, state: &State, begin: usize) {
-    use crate::model::WidgetShadow;
-    let style = state.preferences.widget_shadow;
-    if style == WidgetShadow::Off || begin >= out.draw.len() {
-        return;
-    }
-    let strength = state.preferences.widget_shadow_strength.alpha();
-    let mut bounds: Option<Rect> = None;
-    for draw in &out.draw[begin..] {
+/// Where the widgets actually draw (text as wide as its words, not its layout box), merged
+/// into groups: items closer than a card's padding share one card or glow.
+fn ink_groups(draws: &[Draw], assets: &Assets) -> Vec<Rect> {
+    let mut groups: Vec<Rect> = Vec::new();
+    for draw in draws {
         let rect = match draw {
-            Draw::Text(_, rect, ..)
-            | Draw::Image(_, rect, ..)
+            Draw::Text(label, rect, style, color, centered) if color[3] > 0. => {
+                let width = assets.width(label, *style).min(rect.w);
+                let x = if *centered {
+                    rect.x + (rect.w - width) / 2.
+                } else {
+                    rect.x
+                };
+                Rect::new(x, rect.y, width, rect.h)
+            }
+            Draw::Image(_, rect, ..)
             | Draw::TintedImage(_, rect, ..)
             | Draw::AppImage(_, rect, ..)
             | Draw::Shape(rect, ..)
             | Draw::Glass(rect, ..) => *rect,
             _ => continue,
         };
-        bounds = Some(match bounds {
-            None => rect,
-            Some(b) => {
-                let x = b.x.min(rect.x);
-                let y = b.y.min(rect.y);
-                Rect::new(
-                    x,
-                    y,
-                    (b.x + b.w).max(rect.x + rect.w) - x,
-                    (b.y + b.h).max(rect.y + rect.h) - y,
-                )
+        if rect.w <= 0. || rect.h <= 0. {
+            continue;
+        }
+        groups.push(rect);
+        // Merge until no two groups lie within a card's padding of each other.
+        let mut merged = true;
+        while merged {
+            merged = false;
+            'outer: for a in 0..groups.len() {
+                for b in a + 1..groups.len() {
+                    let (x, y) = (groups[a].inset(-24.), groups[b].inset(-24.));
+                    if x.x < y.x + y.w && y.x < x.x + x.w && x.y < y.y + y.h && y.y < x.y + x.h {
+                        let (p, q) = (groups[a], groups[b]);
+                        let left = p.x.min(q.x);
+                        let top = p.y.min(q.y);
+                        groups[a] = Rect::new(
+                            left,
+                            top,
+                            (p.x + p.w).max(q.x + q.w) - left,
+                            (p.y + p.h).max(q.y + q.h) - top,
+                        );
+                        groups.remove(b);
+                        merged = true;
+                        break 'outer;
+                    }
+                }
             }
-        });
+        }
     }
-    let Some(bounds) = bounds else {
+    groups
+}
+
+/// Helps a Home widget stand out from a bright background (Settings › Appearance).
+fn widget_shadow(out: &mut Scene, state: &State, assets: &Assets, begin: usize) {
+    use crate::model::WidgetShadow;
+    let style = state.preferences.widget_shadow;
+    if style == WidgetShadow::Off || begin >= out.draw.len() {
         return;
-    };
+    }
+    let strength = state.preferences.widget_shadow_strength.alpha();
     match style {
         WidgetShadow::Off => {}
         WidgetShadow::Glow => {
-            let rect = bounds.inset(-28.);
-            let glow = Draw::Shadow(rect, 40., 70., c(0, 0.55 * strength));
-            out.draw.insert(begin, glow);
+            let glows: Vec<_> = ink_groups(&out.draw[begin..], assets)
+                .into_iter()
+                .map(|group| Draw::Shadow(group.inset(-28.), 40., 70., c(0, 0.55 * strength)))
+                .collect();
+            out.draw.splice(begin..begin, glows);
         }
         WidgetShadow::Card => {
-            let rect = bounds.inset(-24.);
-            let card = [
-                Draw::Shadow(rect, 28., 24., c(0, 0.18)),
-                Draw::Glass(rect, 28., c(0x202020, 0.96)),
-                Draw::Shape(rect, 28., 0., c(0, 0.16)),
-                Draw::Shape(rect, 28., 1.2, c(0xffffff, 0.14)),
-            ];
-            out.draw.splice(begin..begin, card);
+            let cards: Vec<_> = ink_groups(&out.draw[begin..], assets)
+                .into_iter()
+                .flat_map(|group| {
+                    let rect = group.inset(-24.);
+                    [
+                        Draw::Shadow(rect, 28., 24., c(0, 0.18)),
+                        Draw::Glass(rect, 28., c(0x202020, 0.96)),
+                        Draw::Shape(rect, 28., 0., c(0, 0.16)),
+                        Draw::Shape(rect, 28., 1.2, c(0xffffff, 0.14)),
+                    ]
+                })
+                .collect();
+            out.draw.splice(begin..begin, cards);
         }
         WidgetShadow::Soft | WidgetShadow::Outline => {
             let offsets: &[(f32, f32, f32)] = if style == WidgetShadow::Soft {
