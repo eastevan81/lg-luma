@@ -311,6 +311,7 @@ const RELEASES: &str = "https://raw.githubusercontent.com/eastevan81/lg-luma/mai
 /// A fresh directory per attempt; never truncate a predictable path in shared /tmp.
 fn download_directory() -> Result<(String, PathBuf), String> {
     use ring::rand::SecureRandom;
+    #[cfg(unix)]
     use std::os::unix::fs::DirBuilderExt;
     let mut random = [0u8; 16];
     ring::rand::SystemRandom::new()
@@ -318,10 +319,10 @@ fn download_directory() -> Result<(String, PathBuf), String> {
         .map_err(|_| "No secure randomness")?;
     let attempt: String = random.iter().map(|b| format!("{b:02x}")).collect();
     let directory = std::env::temp_dir().join(format!("luma-update-{attempt}"));
-    fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&directory)
-        .map_err(|e| e.to_string())?;
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(&directory).map_err(|e| e.to_string())?;
     Ok((attempt, directory))
 }
 
@@ -651,14 +652,17 @@ mod tests {
 
     #[test]
     fn attempt_paths_are_private_unique_and_results_are_terminal_only_when_finished() {
-        use std::os::unix::fs::PermissionsExt;
         let (a, first) = download_directory().unwrap();
         let (b, second) = download_directory().unwrap();
         assert_ne!(a, b);
-        assert_eq!(
-            fs::metadata(&first).unwrap().permissions().mode() & 0o777,
-            0o700
-        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&first).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
         for state in ["starting", "installing"] {
             assert!(
                 terminal(&InstallResult {

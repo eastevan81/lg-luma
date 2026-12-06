@@ -564,6 +564,10 @@ pub struct Preferences {
     pub wallpaper_random_start: bool,
     pub wallpaper_source: WallpaperSource,
     pub webdav: WebDavSettings,
+    /// NAS folders (ending in `/`) and pictures rotation uses; empty means all of them.
+    pub nas_selection: Vec<String>,
+    /// The NAS browser shows every picture at once instead of the folders.
+    pub nas_all_pictures: bool,
     pub home_assistant: HomeAssistantSettings,
     /// Home Assistant entity widgets, 1×1 each.
     pub ha_widgets: Vec<HaWidgetSettings>,
@@ -685,6 +689,8 @@ impl Default for Preferences {
             wallpaper_random_start: false,
             wallpaper_source: WallpaperSource::default(),
             webdav: WebDavSettings::default(),
+            nas_selection: vec![],
+            nas_all_pictures: false,
             home_assistant: HomeAssistantSettings::default(),
             ha_widgets: vec![],
             greeting_style: crate::greetings::GreetingStyle::default(),

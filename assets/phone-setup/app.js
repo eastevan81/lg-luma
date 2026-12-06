@@ -21,6 +21,23 @@ function show(config) {
     : 'Enter the password';
 }
 
+// One line per service: ✓ or ✗ and what the TV found. `null` means it is not set up.
+function result(id, check, label) {
+  const line = element(id);
+  line.classList.remove('ok', 'fail');
+  if (!check) {
+    line.textContent = '';
+    return;
+  }
+  line.textContent = `${check.ok ? '✓' : '✗'} ${label}: ${check.message}`;
+  line.classList.add(check.ok ? 'ok' : 'fail');
+}
+
+function clearResults() {
+  result('ha_check', null);
+  result('nas_check', null);
+}
+
 async function load() {
   try {
     const response = await fetch('config.json', { cache: 'no-store' });
@@ -31,10 +48,16 @@ async function load() {
   }
 }
 
-async function save(extra = {}) {
+function setBusy(value) {
+  busy = value;
+  for (const id of ['save', 'test', 'clear_ha', 'clear_webdav']) element(id).disabled = value;
+}
+
+async function send(route, extra = {}) {
   if (busy) return;
-  busy = true;
-  message('Saving…');
+  setBusy(true);
+  clearResults();
+  message(route === 'save' ? 'Saving and checking the connection…' : 'Checking the connection…');
   const body = {
     ha_url: element('ha_url').value,
     ha_token: element('ha_token').value,
@@ -44,15 +67,26 @@ async function save(extra = {}) {
     ...extra,
   };
   try {
-    const response = await fetch('save', {
+    const response = await fetch(route, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'The TV could not save this.');
-    show(result);
-    message('Saved. Your TV is checking the connection now.');
+    const reply = await response.json();
+    if (!response.ok) throw new Error(reply.error || 'The TV could not do this.');
+    const checks = reply.checks || {};
+    result('ha_check', checks.home_assistant, 'Home Assistant');
+    result('nas_check', checks.nas, 'NAS');
+    const failed = [checks.home_assistant, checks.nas].some((check) => check && !check.ok);
+    if (reply.saved) {
+      show(reply);
+      message(failed ? 'Saved, but a connection did not work. See above.' : 'Saved.', failed);
+    } else {
+      message(
+        failed ? 'Not saved. A connection did not work. See above.' : 'Works. Press Save to keep it.',
+        failed,
+      );
+    }
   } catch (error) {
     message(
       error instanceof TypeError
@@ -61,14 +95,25 @@ async function save(extra = {}) {
       true,
     );
   } finally {
-    busy = false;
+    setBusy(false);
   }
+}
+
+for (const button of document.querySelectorAll('button.reveal')) {
+  button.addEventListener('click', () => {
+    const input = element(button.dataset.for);
+    const visible = input.type === 'password';
+    input.type = visible ? 'text' : 'password';
+    button.textContent = visible ? 'Hide' : 'Show';
+    button.setAttribute('aria-pressed', String(visible));
+  });
 }
 
 element('form').addEventListener('submit', (event) => {
   event.preventDefault();
-  save();
+  send('save');
 });
-element('clear_ha').addEventListener('click', () => save({ clear_ha: true }));
-element('clear_webdav').addEventListener('click', () => save({ clear_webdav: true }));
+element('test').addEventListener('click', () => send('test'));
+element('clear_ha').addEventListener('click', () => send('save', { clear_ha: true }));
+element('clear_webdav').addEventListener('click', () => send('save', { clear_webdav: true }));
 load();

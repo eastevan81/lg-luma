@@ -14,5 +14,47 @@ form h2:first-child {
   opacity: 0.62;
 }
 .actions {
+  display: flex;
+  gap: 9px;
   margin-top: 26px;
+}
+.secret {
+  display: flex;
+  gap: 8px;
+}
+input[type='password'] {
+  width: 100%;
+  min-height: 43px;
+  padding: 0 12px;
+  border: 1px solid #353b38;
+  border-radius: 9px;
+  background: #171a1a;
+  color: #f3f4f2;
+  font: inherit;
+  font-size: 16px;
+}
+input[type='password']::placeholder {
+  color: #5d6662;
+}
+.secret input {
+  flex: 1;
+  min-width: 0;
+}
+button.reveal {
+  flex: 0 0 72px;
+}
+.check {
+  margin: 4px 0 10px;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.check:empty {
+  display: none;
+}
+.check.ok {
+  color: #b9e0bf;
+}
+.check.fail {
+  color: #e8a99d;
 }

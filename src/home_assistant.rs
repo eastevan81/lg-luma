@@ -253,6 +253,13 @@ fn connect(settings: &HomeAssistantSettings) -> Result<Socket, String> {
     Ok(socket)
 }
 
+/// Signs in once, exactly as the widget does, and hangs up: for the phone page's check.
+pub fn check(settings: &HomeAssistantSettings) -> Result<(), String> {
+    let mut socket = connect(settings)?;
+    let _ = socket.close(None);
+    Ok(())
+}
+
 fn send(socket: &mut Socket, value: &Value) -> Result<(), String> {
     socket
         .send(Message::text(value.to_string()))
