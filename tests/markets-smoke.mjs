@@ -176,23 +176,23 @@ try {
     '476.55 USD',
   ])
     assert.ok(multiple.ui_text.includes(label), label);
-  const info = await scenario('info-card', `${grid},click:720:560,enter`);
+  const info = await scenario('info-card', `${grid},click:720:488,enter`);
   assert.ok(info.ui_text.includes('Coinbase · BTC, ETH'));
   assert.ok(info.ui_text.includes('Updates every 5 minutes on Home. Quotes may be delayed.'));
-  await scenario('move-toolbar', `${grid},click:720:560,down,enter`);
+  await scenario('move-toolbar', `${grid},click:720:488,down,enter`);
   await seed();
   const changed = await scenario(
     'edit-coin',
-    `${grid},click:720:560,enter,enter,type:eth,back,home`,
+    `${grid},click:720:488,enter,enter,type:eth,back,home`,
   );
   assert.equal(changed.preferences.crypto.symbol, 'ETH');
   assert.ok(changed.ui_text.includes('2100.50 USD'));
-  const currency = await scenario('currency', `${grid},click:720:560,enter,down,enter,home`);
+  const currency = await scenario('currency', `${grid},click:720:488,enter,down,enter,home`);
   assert.equal(currency.preferences.crypto.currency, 'EUR');
   assert.ok(currency.ui_text.includes('60000.12 EUR'));
   const stock = await scenario(
     'edit-stock',
-    `${grid},click:900:560,enter,enter,type:msft,back,home`,
+    `${grid},click:900:488,enter,enter,type:msft,back,home`,
   );
   assert.equal(stock.preferences.stocks.symbol, 'MSFT');
   assert.ok(stock.ui_text.includes('476.55 USD'));

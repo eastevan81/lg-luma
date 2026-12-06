@@ -95,7 +95,8 @@ try {
   assert.deepEqual(home.focus, { App: 'netflix' });
   assert.ok(!home.ui_text.includes('Favorites'));
   assert.ok(home.ui_text.some((value) => value.startsWith('Good evening')));
-  assert.ok(home.render.capture.glass_surfaces >= 3);
+  // Settings button and dock; inputs are dock tiles on Home now, not glass pills.
+  assert.ok(home.render.capture.glass_surfaces >= 2);
   assert.equal(home.render.capture.font_size_snapping, true);
   const fractionalHome = await scenario('home-fractional-fonts', 'home', [], 90, {
     LUMA_FONT_SIZE_SNAP: '0',
@@ -671,7 +672,12 @@ try {
   ];
   await fs.writeFile(
     preferences,
-    JSON.stringify({ favorites: edgeFavorites, show_weather: false }),
+    // Demo inputs stay off Home here so the dock keeps its six-slot strip.
+    JSON.stringify({
+      favorites: edgeFavorites,
+      show_weather: false,
+      input_modes: { 'com.webos.app.hdmi1': 'NotHome', 'com.webos.app.hdmi2': 'NotHome' },
+    }),
   );
   const edgeRight = await scenario('favorites-edge-right', 'home,click:1880:880');
   assert.notDeepEqual(edgeRight.focus, { App: edgeFavorites[6] });
