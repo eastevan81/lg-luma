@@ -17,6 +17,7 @@ mod font_metrics;
 mod gamepad;
 mod glass_backdrop;
 mod greetings;
+mod hdr;
 #[cfg(any(test, all(feature = "webos", target_os = "linux", target_arch = "arm")))]
 mod helper_lifecycle;
 mod home_assistant;
@@ -42,6 +43,7 @@ mod text_rendering;
 mod tile_editor;
 mod update;
 mod vector;
+mod video;
 mod view;
 mod wallpaper_cycle;
 mod wallpapers;
@@ -947,6 +949,7 @@ fn run() -> Result<(), String> {
         .to_path_buf();
     let nas_cache = data_directory.join("nas-cache");
     let mut webdav_service = webdav::Service::new(nas_cache.clone())?;
+    let mut video_player = video::Player::default();
     let mut last_preview_key = (None, false, Target::NasView, 0, false, false);
     let mut ha_service = home_assistant::Service::new()?;
     state.nas_wallpapers = webdav::cached(&nas_cache);
@@ -1070,11 +1073,17 @@ fn run() -> Result<(), String> {
     attributes.set_alpha_size(8);
     attributes.set_depth_size(0);
     attributes.set_stencil_size(0);
-    let requested = options.resolution.unwrap_or(if webos {
-        Size::HD
-    } else {
-        Size::new(1280, 720)
-    });
+    // Settings › Appearance › Resolution 4K (experimental): ask for a 3840×2160 surface while
+    // staying full screen; the renderer follows whatever drawable the TV actually gives.
+    let requested = options
+        .resolution
+        .unwrap_or(if webos && state.preferences.resolution_4k {
+            Size::UHD
+        } else if webos {
+            Size::HD
+        } else {
+            Size::new(1280, 720)
+        });
     let start_hidden = options.start_hidden();
     if let Some(mode) = &options.preload {
         eprintln!("Luma launch: preload={mode}; starting hidden until Home is launched");
@@ -1546,6 +1555,9 @@ fn run() -> Result<(), String> {
             state.dirty = true;
         }
         // NAS pictures.
+        if state.video.is_none() && video_player.active() {
+            video_player.stop();
+        }
         while let Ok(event) = webdav_service.receiver.try_recv() {
             match event {
                 webdav::Event::Ready { wallpaper, name } => {
@@ -1571,6 +1583,19 @@ fn run() -> Result<(), String> {
                     state.nas_catalog = Some(result);
                     state.nas_browse_clamp();
                     state.dirty = true;
+                }
+                webdav::Event::Video { url, name } => {
+                    webdav_service.busy = false;
+                    match video_player.play(&url) {
+                        Ok(()) => state.video_ready(name),
+                        Err(error) => {
+                            eprintln!("Luma video: {error}");
+                            state.nas_busy = false;
+                            state.wallpaper_pending = None;
+                            state.nas_error = Some(error);
+                            state.dirty = true;
+                        }
+                    }
                 }
                 webdav::Event::Preview(path) => {
                     let file = webdav_service.preview_path(&state.preferences.webdav, &path);
@@ -1625,6 +1650,7 @@ fn run() -> Result<(), String> {
                     selection: state.preferences.nas_selection.clone(),
                     exclude: String::new(),
                     fit: state.preferences.wallpaper_fit,
+                    kind: state.preferences.background_type,
                 }),
                 state::Effect::Save => {
                     if let Err(error) = storage::save(&preferences_path, &state.preferences) {
@@ -2570,6 +2596,7 @@ fn run() -> Result<(), String> {
                     }
                     damage
                 });
+                renderer.transparent = state.video.is_some();
                 renderer.render(&scene.draw, width, height, damage);
                 // Time from a background change to its first frame on screen.
                 if let Some((started, source, name)) = state.wallpaper_pending.clone()

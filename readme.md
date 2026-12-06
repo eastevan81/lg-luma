@@ -6,10 +6,16 @@ the stock Luma). Additions in this fork:
 - Greeting style: Classic, Nice, Rude, Naughty or Random (weather-aware headlines; Rude lines and
   rules ported from [luma-webos-launcher](https://github.com/funnymataleao/luma-webos-launcher),
   MIT). The headline styles need a weather location.
-- Settings › Appearance: accent colours and gradients for focus, selected buttons and the greeting.
-- Backgrounds: several uploads at once, 4K uploads, random picture at start or every 15 minutes,
-  pictures from a NAS over WebDAV (TV, NAS or both; folder browser; fill, fit or stretch), next
-  picture, gradient dimming from 0 to 100 %, storage use and load time.
+- Settings › Appearance: accent colours and gradients for focus, selected buttons and the greeting;
+  widget shadow (soft shadow, outline, glow or glass card) and a 4K resolution setting
+  (experimental, applied on restart).
+- Home: the dock shows only your favorites, centred, and switched-on inputs as tiles after a
+  divider (an input can be kept off Home and stays in the drawer).
+- Backgrounds: several uploads at once, 4K uploads, random picture at start or every 15 minutes
+  (shuffled: every picture once before any repeats), pictures from a NAS over WebDAV (TV, NAS or
+  both; folder browser; fill, fit or stretch), next picture, gradient dimming from 0 to 100 %,
+  storage use and load time. HDR PNG screenshots (PQ / BT.2020) are tone mapped; downscaling uses
+  Lanczos. NAS videos as backgrounds are experimental and off by default.
 - Home Assistant entity widgets with live state over the WebSocket API.
 - System › Phone setup for Home Assistant and NAS details, and System › Delete all data.
 - Updates come from this repository: Homebrew feed
@@ -197,7 +203,7 @@ No custom repository needs to be added manually.
 On your computer, replace `TV_IP`:
 
 ```sh
-scp -O dist/com.east.luma_3.15.3_arm.ipk root@TV_IP:/tmp/luma.ipk
+scp -O dist/com.east.luma_3.16.0_arm.ipk root@TV_IP:/tmp/luma.ipk
 ssh root@TV_IP
 ```
 
@@ -385,7 +391,7 @@ checksum-pinned SDL-webOS library; both downloads are cached under `.build/`.
 Output:
 
 ```text
-dist/com.east.luma_3.15.3_arm.ipk
+dist/com.east.luma_3.16.0_arm.ipk
 dist/sha256sums
 dist/repo.json
 dist/app-icon-large.png

@@ -431,6 +431,7 @@ fn decode(bytes: &[u8]) -> Result<image::RgbImage, String> {
     let orientation = decoder.orientation().map_err(|e| e.to_string())?;
     let mut image = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     image.apply_orientation(orientation);
+    let image = crate::hdr::tone_map_if_hdr(bytes, image);
     if (image.width(), image.height()) != size {
         return Err("Unsupported image orientation".into());
     }
@@ -465,7 +466,17 @@ pub fn cover(image: &image::DynamicImage) -> image::RgbImage {
     } else {
         (1920, 1080)
     };
-    flatten(&cropped.resize_exact(tw, th, image::imageops::FilterType::Triangle))
+    flatten(&cropped.resize_exact(tw, th, filter_for(cw, tw)))
+}
+
+/// Lanczos keeps fine detail sharp when shrinking; Catmull-Rom stays crisp when a small
+/// picture has to be enlarged.
+fn filter_for(from: u32, to: u32) -> image::imageops::FilterType {
+    if from >= to {
+        image::imageops::FilterType::Lanczos3
+    } else {
+        image::imageops::FilterType::CatmullRom
+    }
 }
 
 /// Any picture in the chosen fit: cover (as `cover`), the whole picture over a blurred and
@@ -485,7 +496,7 @@ pub fn fitted(image: &image::DynamicImage, fit: crate::model::WallpaperFit) -> i
         (1920, 1080)
     };
     if fit == WallpaperFit::Stretch {
-        return flatten(&image.resize_exact(tw, th, FilterType::Triangle));
+        return flatten(&image.resize_exact(tw, th, filter_for(w, tw)));
     }
     // A tiny cover, scaled up again, is a cheap and smooth blur.
     let small =
@@ -496,7 +507,8 @@ pub fn fitted(image: &image::DynamicImage, fit: crate::model::WallpaperFit) -> i
             *channel = (f32::from(*channel) * 0.45).round() as u8;
         }
     }
-    let inner = flatten(&image.resize(tw, th, FilterType::Triangle));
+    let scale = (tw as f32 / w as f32).min(th as f32 / h as f32);
+    let inner = flatten(&image.resize(tw, th, filter_for(w, (w as f32 * scale) as u32)));
     let x = (tw - inner.width().min(tw)) / 2;
     let y = (th - inner.height().min(th)) / 2;
     image::imageops::replace(&mut canvas, &inner, i64::from(x), i64::from(y));
@@ -645,7 +657,7 @@ fn decode_remote(bytes: &[u8]) -> Result<image::DynamicImage, String> {
     let orientation = decoder.orientation().map_err(|e| e.to_string())?;
     let mut image = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     image.apply_orientation(orientation);
-    Ok(image)
+    Ok(crate::hdr::tone_map_if_hdr(bytes, image))
 }
 
 /// A small 16:9 preview (JPEG) of a NAS picture for the folder browser.
@@ -660,7 +672,7 @@ pub fn remote_thumbnail(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let cropped = image.crop_imm((w - cw) / 2, (h - ch) / 2, cw.max(1), ch.max(1));
     drop(image);
     jpeg(
-        &flatten(&cropped.resize_exact(480, 270, image::imageops::FilterType::Triangle)),
+        &flatten(&cropped.resize_exact(480, 270, filter_for(cw, 480))),
         82,
     )
 }

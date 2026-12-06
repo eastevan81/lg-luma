@@ -553,6 +553,8 @@ fn controls(state: &State) -> Vec<crate::state::Control> {
 #[test]
 fn favorites_stay_inside_their_card_for_drawing_hits_and_wheel() {
     let mut state = ready();
+    // Input tiles in the dock are covered by their own tests.
+    state.inventory.inputs.clear();
     let favorites: Vec<_> = state
         .inventory
         .apps
@@ -1716,6 +1718,8 @@ fn opening_side_popup_preserves_card_artwork_geometry_with_or_without_captions()
     for page in [0] {
         for names in [false, true] {
             let mut state = ready();
+            // Input tiles in the dock are covered by their own tests.
+            state.inventory.inputs.clear();
             state.preferences =
                 serde_json::from_value(json!({"show_app_names": names, "show_home_names": names}))
                     .unwrap();
@@ -2528,6 +2532,8 @@ fn remote_renames_and_resets_an_input_from_its_settings_page() {
     state.focus = Target::InputMode(id.clone());
     state.activate();
     assert_eq!(state.focus, Target::Choice(2));
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::Choice(3), "Not on Home");
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::InputRename);
     assert!(

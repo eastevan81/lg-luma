@@ -800,7 +800,7 @@ fn home_styles_share_content_and_keep_the_dock_fixed() {
         let top_label = "14°C";
         assert!(
             rendered.draw.iter().any(|draw| matches!(draw,
-            Draw::Text(label, rect, ..) if label == top_label && rect.y == 188.)),
+            Draw::Text(label, rect, ..) if label == top_label && rect.y == 64.)),
             "Weather content must align with the top of its default grid cell"
         );
         assert!(

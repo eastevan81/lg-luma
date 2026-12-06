@@ -443,6 +443,8 @@ pub fn accent_word(title: &str) -> Option<&str> {
             "sexy",
             "gorgeous",
             "babe",
+            "handsome",
+            "cutie",
             "lovely",
             "beautiful",
             "frost",

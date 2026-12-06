@@ -58,8 +58,8 @@ fn usage_sorting_keeps_favorites_and_breaks_ties_by_name_then_id() {
         ["f2", "f1", "z", "a1", "a2", "b", "c", "d"]
     );
     assert_eq!(ids(state.favorite_apps()), ["f2", "f1"]);
-    assert_eq!(ids(state.dock_apps()), ["f2", "f1", "z", "a1", "a2", "b"]);
-    assert_eq!(ids(state.drawer_apps()), ["c", "d"]);
+    assert_eq!(ids(state.dock_apps()), ["f2", "f1"]);
+    assert_eq!(ids(state.drawer_apps()), ["z", "a1", "a2", "b", "c", "d"]);
     state.preferences.hidden.push("z".into());
     state.open(0);
     assert!(!ids(state.dock_apps()).contains(&"z"));

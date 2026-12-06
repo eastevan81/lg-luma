@@ -6,6 +6,8 @@ fn app_navigation_wraps_in_list_order_and_reveals_both_ends() {
     for style in AppDrawerStyle::ALL {
         for (page, dock) in [(0, false), (1, true), (1, false)] {
             let mut state = ready();
+            // Input tiles in the dock are covered by their own tests.
+            state.inventory.inputs.clear();
             state.preferences.app_drawer_style = style;
             state.preferences.reduced_motion = true;
             let template = state.inventory.apps[0].clone();
@@ -70,6 +72,8 @@ fn app_navigation_wraps_in_list_order_and_reveals_both_ends() {
 fn app_navigation_with_one_or_no_apps_stays_valid() {
     for page in [0, 1] {
         let mut state = ready();
+        // Input tiles in the dock are covered by their own tests.
+        state.inventory.inputs.clear();
         state.inventory.apps.truncate(1);
         state.open(page);
         let target = if page == 0 {
@@ -509,12 +513,14 @@ fn app_drawer_picker_saves_only_on_selection_and_restores_its_parent() {
 }
 
 #[test]
-fn tvos_home_peeks_at_one_noninteractive_app_row_and_minimal_does_not() {
+fn home_shows_no_drawer_row_below_the_dock_in_either_style() {
     for (style, expected_peek, gap) in [
-        (AppDrawerStyle::Tvos, 6, 57.6),
-        (AppDrawerStyle::Minimal, 0, 48.),
+        (AppDrawerStyle::Tvos, 0, 35.),
+        (AppDrawerStyle::Minimal, 0, 35.),
     ] {
         let mut state = ready();
+        // Input tiles in the dock are covered by their own tests.
+        state.inventory.inputs.clear();
         state.preferences.app_drawer_style = style;
         let rendered = scene(&state);
         let glass = rendered
