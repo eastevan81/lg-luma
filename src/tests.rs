@@ -4475,3 +4475,71 @@ fn backgrounds_next_picture_fit_and_dimming() {
     assert_eq!(layers.len(), 1);
     assert!(!layers[0].0.ends_with("-plain.jpg"));
 }
+
+#[test]
+fn slideshow_starts_after_idle_time_shows_only_pictures_and_any_input_ends_it() {
+    use crate::renderer::Draw;
+    let mut state = ready();
+    assert_eq!(state.preferences.slideshow_after, 5);
+    assert_eq!(state.preferences.slideshow_interval, 20);
+    assert!(state.preferences.slideshow_clock);
+    assert!(!state.slideshow_due());
+    state.idle_since = Instant::now() - Duration::from_secs(5 * 60 + 1);
+    assert!(state.slideshow_due());
+    assert_eq!(state.start_slideshow(), vec![Effect::ScreenSaver(true)]);
+    assert!(!state.slideshow_due());
+    let rendered = scene(&state);
+    // Full screen: no controls, no glass, only the picture and the corner clock.
+    assert!(rendered.controls.is_empty());
+    assert!(
+        !rendered
+            .draw
+            .iter()
+            .any(|draw| matches!(draw, Draw::Glass(..)))
+    );
+    assert!(
+        rendered.draw.iter().any(
+            |draw| matches!(draw, Draw::Image(path, ..) if path.ends_with("midnight-plain.jpg"))
+        )
+    );
+    // The next picture waits for the interval.
+    assert!(!state.slide_due());
+    state.slideshow.as_mut().unwrap().changed = Instant::now() - Duration::from_secs(21);
+    assert!(state.slide_due());
+    assert_eq!(state.end_slideshow(), vec![Effect::ScreenSaver(false)]);
+    assert!(state.slideshow.is_none());
+    assert!(state.end_slideshow().is_empty());
+    // Off never starts.
+    state.preferences.slideshow_after = 0;
+    state.idle_since = Instant::now() - Duration::from_secs(3600);
+    assert!(!state.slideshow_due());
+}
+
+#[test]
+fn the_chosen_gradient_style_is_the_built_in_background_and_the_fallback() {
+    use crate::renderer::Draw;
+    let mut state = ready();
+    let path = |state: &State| {
+        scene(state)
+            .draw
+            .iter()
+            .find_map(|draw| match draw {
+                Draw::Image(path, rect, ..) if rect.w == 1920. => Some(path.clone()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert!(path(&state).ends_with("midnight.jpg"));
+    state.preferences.gradient_style = "forest".into();
+    assert!(path(&state).ends_with("forest.jpg"));
+    // A picture that is gone falls back to the chosen style, not the default blue.
+    state.preferences.background = "nas-missing".into();
+    assert!(path(&state).ends_with("forest.jpg"));
+    // Unknown styles are cleaned up on load.
+    let preferences: Preferences =
+        serde_json::from_value(json!({"gradient_style": "neon", "slideshow_interval": 7})).unwrap();
+    let mut preferences = preferences;
+    preferences.sanitize();
+    assert_eq!(preferences.gradient_style, "midnight");
+    assert_eq!(preferences.slideshow_interval, 20);
+}

@@ -5,6 +5,24 @@ use std::collections::{BTreeMap, HashSet};
 
 pub const BACKGROUNDS: [(&str, &str); 1] = [("midnight", "Midnight")];
 pub const DEFAULT_BACKGROUND: &str = "midnight";
+/// Colour styles of the built-in gradient background (Settings › Appearance). The chosen one is
+/// also what shows when a picture is missing.
+pub const GRADIENT_STYLES: [(&str, &str); 14] = [
+    ("midnight", "Midnight"),
+    ("ocean", "Ocean"),
+    ("forest", "Forest"),
+    ("aurora", "Aurora"),
+    ("sky", "Sky"),
+    ("plum", "Plum"),
+    ("rose", "Rose"),
+    ("wine", "Wine"),
+    ("ember", "Ember"),
+    ("sunset", "Sunset"),
+    ("gold", "Gold"),
+    ("sand", "Sand"),
+    ("slate", "Slate"),
+    ("graphite", "Graphite"),
+];
 
 // Generic fallbacks use delimited words, so "game" does not match "endgame".
 // Non-ASCII bytes count as boundaries for localized titles. Curated vector
@@ -581,6 +599,17 @@ pub struct Preferences {
     /// Shadow or outline drawn behind the Home widgets.
     pub widget_shadow: WidgetShadow,
     pub widget_shadow_strength: ShadowStrength,
+    /// Colour style of the built-in background, also the fallback (see GRADIENT_STYLES).
+    pub gradient_style: String,
+    /// Minutes without input before the full-screen slideshow starts (0: off).
+    pub slideshow_after: u8,
+    /// Seconds per slideshow picture.
+    pub slideshow_interval: u16,
+    pub slideshow_transition: SlideTransition,
+    /// A small clock and date in a corner of the slideshow.
+    pub slideshow_clock: bool,
+    /// The picture's name in the slideshow.
+    pub slideshow_name: bool,
     /// Render at 3840×2160 (experimental, applied on restart).
     pub resolution_4k: bool,
     /// NAS pictures kept prepared on the TV, so the next one shows at once (0: none).
@@ -730,6 +759,38 @@ impl ShadowStrength {
     }
 }
 
+/// How one slideshow picture gives way to the next.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SlideTransition {
+    #[default]
+    Crossfade,
+    /// Slow zoom and pan across each picture, crossfading to the next.
+    Zoom,
+    Slide,
+    Random,
+}
+
+impl SlideTransition {
+    pub const ALL: [Self; 4] = [Self::Crossfade, Self::Zoom, Self::Slide, Self::Random];
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Crossfade => "transitionCrossfade",
+            Self::Zoom => "transitionZoom",
+            Self::Slide => "transitionSlide",
+            Self::Random => "transitionRandom",
+        }
+    }
+    pub fn next(self) -> Self {
+        Self::ALL[(Self::ALL.iter().position(|f| *f == self).unwrap_or(0) + 1) % Self::ALL.len()]
+    }
+}
+
+/// Minutes without remote input before the slideshow starts (0: never).
+pub const SLIDESHOW_AFTER: [u8; 6] = [0, 1, 2, 5, 10, 15];
+/// Seconds each slideshow picture shows.
+pub const SLIDESHOW_INTERVALS: [u16; 5] = [10, 20, 30, 60, 300];
+
 /// A WebDAV folder of pictures, e.g. on a Synology NAS. Entered from the phone page.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(default)]
@@ -829,6 +890,12 @@ impl Default for Preferences {
             shown_backgrounds: vec![],
             widget_shadow: WidgetShadow::default(),
             widget_shadow_strength: ShadowStrength::default(),
+            gradient_style: DEFAULT_BACKGROUND.into(),
+            slideshow_after: 5,
+            slideshow_interval: 20,
+            slideshow_transition: SlideTransition::default(),
+            slideshow_clock: true,
+            slideshow_name: false,
             resolution_4k: false,
             nas_pool: 10,
             nas_all_pictures: false,
@@ -1332,6 +1399,18 @@ impl Preferences {
                 self.set_widget_position(widget, position);
             }
             placed.push(widget);
+        }
+        if !SLIDESHOW_AFTER.contains(&self.slideshow_after) {
+            self.slideshow_after = 5;
+        }
+        if !SLIDESHOW_INTERVALS.contains(&self.slideshow_interval) {
+            self.slideshow_interval = 20;
+        }
+        if !GRADIENT_STYLES
+            .iter()
+            .any(|(id, _)| *id == self.gradient_style)
+        {
+            self.gradient_style = DEFAULT_BACKGROUND.into();
         }
         if !BACKGROUNDS.iter().any(|(id, _)| *id == self.background)
             && !crate::wallpapers::valid_id(&self.background)

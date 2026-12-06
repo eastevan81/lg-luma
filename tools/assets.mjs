@@ -60,7 +60,11 @@ if (weights.error || weights.status !== 0) {
 await fs.copyFile(path.join(source, 'fonts/ofl.txt'), path.join(out, 'font-license.txt'));
 await fs.copyFile(path.join(source, 'fonts/noto-ofl.txt'), path.join(out, 'font-cjk-license.txt'));
 
-for (const file of ['midnight.svg']) {
+// Midnight and the other built-in gradient styles (src/model.rs GRADIENT_STYLES).
+const gradients = (await fs.readdir(path.join(source, 'wallpapers')))
+  .filter((file) => file.endsWith('.svg'))
+  .sort();
+for (const file of gradients) {
   const id = path.parse(file).name;
   const input = path.join(source, 'wallpapers', file);
   for (const scale of highResolution ? [1, 2] : [1]) {

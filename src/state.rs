@@ -40,6 +40,27 @@ pub const SHADOW_STRENGTH_ROW: usize = 34;
 pub const RESOLUTION_ROW: usize = 35;
 /// How many NAS pictures are kept ready on the TV.
 pub const NAS_POOL_ROW: usize = 36;
+/// Colour style of the built-in background (also the fallback).
+pub const GRADIENT_STYLE_ROW: usize = 37;
+/// Slideshow rows: start after, interval, transition, clock, picture name.
+pub const SLIDESHOW_ROW: usize = 50;
+pub const SLIDE_INTERVAL_ROW: usize = 51;
+pub const SLIDE_TRANSITION_ROW: usize = 52;
+pub const SLIDE_CLOCK_ROW: usize = 53;
+pub const SLIDE_NAME_ROW: usize = 54;
+/// How long one slideshow picture takes to give way to the next, in seconds.
+pub const SLIDE_FADE: f32 = 1.2;
+
+/// The full-screen slideshow after a while without remote input.
+#[derive(Clone, Debug)]
+pub struct Slideshow {
+    /// When the current picture appeared.
+    pub changed: Instant,
+    /// This picture's transition (Random is resolved per picture).
+    pub transition: crate::model::SlideTransition,
+    /// Pictures shown so far, so zoom and pan vary their direction.
+    pub count: u32,
+}
 /// The choices for the kept-ready NAS pictures.
 pub const NAS_POOL_SIZES: [u8; 4] = [0, 5, 10, 20];
 /// System rows: phone setup (Home Assistant, NAS) and delete all data.
@@ -352,6 +373,8 @@ pub enum Effect {
     /// Fire-and-forget HTTP request for a custom tile, off the SDL thread.
     FireWebhook(CustomTile),
     Quit,
+    /// Hold back the TV's screen saver (while the slideshow runs) or let it start.
+    ScreenSaver(bool),
     Weather(weather::Command),
     /// Read (`None`) or change Luma's TV input registration.
     TvInput(Option<bool>),
@@ -439,6 +462,10 @@ pub struct State {
     pub video_started: Option<Instant>,
     /// The last video start, for the line under the backgrounds.
     pub video_status: Option<VideoStatus>,
+    /// The full-screen slideshow, while it runs.
+    pub slideshow: Option<Slideshow>,
+    /// The last remote, pointer or keyboard input.
+    pub idle_since: Instant,
     pub ha: crate::home_assistant::HaState,
     pub phone_setup: Option<Result<crate::companion::Session, String>>,
     /// Effects for workers the generic effect handler does not own (NAS, reset).
@@ -517,6 +544,8 @@ impl State {
             video: None,
             video_started: None,
             video_status: None,
+            slideshow: None,
+            idle_since: Instant::now(),
             ha: crate::home_assistant::HaState::default(),
             phone_setup: None,
             deferred: vec![],
@@ -762,6 +791,10 @@ impl State {
             || self.panel_started.is_some()
             || self.scroll_shown.is_some()
             || self.video_started.is_some()
+            || self.slideshow.as_ref().is_some_and(|show| {
+                show.transition == crate::model::SlideTransition::Zoom
+                    && !self.preferences.reduced_motion
+            })
             || (!self.preferences.reduced_motion
                 && self
                     .notice
@@ -1483,6 +1516,7 @@ impl State {
             self.background_fade = CYCLE_FADE;
         }
         self.preferences.background = id;
+        self.slide_changed();
         self.dirty = true;
         true
     }
@@ -1495,7 +1529,7 @@ impl State {
             && !self.nas_busy
             && match self.preferences.wallpaper_source {
                 // Videos come only from the NAS.
-                _ if self.preferences.background_type.videos() => true,
+                _ if self.preferences.background_type.videos() && self.slideshow.is_none() => true,
                 WallpaperSource::Tv => false,
                 WallpaperSource::Nas => true,
                 WallpaperSource::Mixed => {
@@ -1512,6 +1546,74 @@ impl State {
             vec![Effect::Save]
         } else {
             vec![]
+        }
+    }
+
+    /// Whether the slideshow should start: long enough without input, nothing open.
+    pub fn slideshow_due(&self) -> bool {
+        let after = self.preferences.slideshow_after;
+        after > 0
+            && self.slideshow.is_none()
+            && self.overlay.is_none()
+            && self.moving.is_none()
+            && !self.text_input_active()
+            && self.idle_since.elapsed() >= Duration::from_secs(u64::from(after) * 60)
+    }
+
+    /// Starts the full-screen slideshow with the picture on screen.
+    pub fn start_slideshow(&mut self) -> Vec<Effect> {
+        self.video = None;
+        self.video_started = None;
+        self.slideshow = Some(Slideshow {
+            changed: Instant::now(),
+            transition: self.slide_transition(),
+            count: 0,
+        });
+        self.pressed = None;
+        self.dirty = true;
+        vec![Effect::ScreenSaver(true)]
+    }
+
+    /// Any input ends the slideshow; Luma is as it was before.
+    pub fn end_slideshow(&mut self) -> Vec<Effect> {
+        self.idle_since = Instant::now();
+        if self.slideshow.take().is_none() {
+            return vec![];
+        }
+        self.previous_background = None;
+        self.dirty = true;
+        vec![Effect::ScreenSaver(false)]
+    }
+
+    /// Whether the slideshow should show its next picture now.
+    pub fn slide_due(&self) -> bool {
+        self.slideshow.as_ref().is_some_and(|show| {
+            show.changed.elapsed()
+                >= Duration::from_secs(u64::from(self.preferences.slideshow_interval))
+        }) && !self.nas_busy
+            && self.previous_background.is_none()
+    }
+
+    fn slide_transition(&self) -> crate::model::SlideTransition {
+        use crate::model::SlideTransition;
+        match self.preferences.slideshow_transition {
+            SlideTransition::Random => [
+                SlideTransition::Crossfade,
+                SlideTransition::Zoom,
+                SlideTransition::Slide,
+            ][(crate::wallpaper_cycle::random_u64() % 3) as usize],
+            other => other,
+        }
+    }
+
+    /// A new picture is on screen: the slideshow times the next one from here.
+    fn slide_changed(&mut self) {
+        let transition = self.slide_transition();
+        if let Some(show) = &mut self.slideshow {
+            show.changed = Instant::now();
+            show.count += 1;
+            show.transition = transition;
+            self.background_fade = SLIDE_FADE;
         }
     }
 
@@ -1575,6 +1677,7 @@ impl State {
         } else {
             self.wallpaper_pending = Some((Instant::now(), "NAS", name));
         }
+        self.slide_changed();
         self.dirty = true;
     }
 
@@ -3932,6 +4035,40 @@ impl State {
                     }
                     RESOLUTION_ROW => {
                         self.preferences.resolution_4k = !self.preferences.resolution_4k
+                    }
+                    GRADIENT_STYLE_ROW => {
+                        let styles = crate::model::GRADIENT_STYLES;
+                        let index = styles
+                            .iter()
+                            .position(|(id, _)| *id == self.preferences.gradient_style)
+                            .map_or(0, |index| (index + 1) % styles.len());
+                        self.preferences.gradient_style = styles[index].0.to_owned();
+                    }
+                    SLIDESHOW_ROW => {
+                        let all = crate::model::SLIDESHOW_AFTER;
+                        let index = all
+                            .iter()
+                            .position(|value| *value == self.preferences.slideshow_after)
+                            .map_or(0, |index| (index + 1) % all.len());
+                        self.preferences.slideshow_after = all[index];
+                    }
+                    SLIDE_INTERVAL_ROW => {
+                        let all = crate::model::SLIDESHOW_INTERVALS;
+                        let index = all
+                            .iter()
+                            .position(|value| *value == self.preferences.slideshow_interval)
+                            .map_or(0, |index| (index + 1) % all.len());
+                        self.preferences.slideshow_interval = all[index];
+                    }
+                    SLIDE_TRANSITION_ROW => {
+                        self.preferences.slideshow_transition =
+                            self.preferences.slideshow_transition.next()
+                    }
+                    SLIDE_CLOCK_ROW => {
+                        self.preferences.slideshow_clock = !self.preferences.slideshow_clock
+                    }
+                    SLIDE_NAME_ROW => {
+                        self.preferences.slideshow_name = !self.preferences.slideshow_name
                     }
                     NAS_POOL_ROW => {
                         let sizes = NAS_POOL_SIZES;

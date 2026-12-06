@@ -233,6 +233,16 @@ fn small_file(path: &Path, maximum: u64) -> Option<Vec<u8>> {
     (bytes.len() as u64 <= maximum).then_some(bytes)
 }
 
+/// The uploaded pictures, read at once (the worker reads them again in the background).
+pub fn uploaded(preferences: &Path) -> Vec<Wallpaper> {
+    catalog(
+        &preferences
+            .parent()
+            .unwrap_or(Path::new("."))
+            .join("wallpapers"),
+    )
+}
+
 fn catalog(directory: &Path) -> Vec<Wallpaper> {
     if !real_directory(directory) {
         return vec![];
