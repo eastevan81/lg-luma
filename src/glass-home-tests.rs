@@ -23,7 +23,8 @@ fn inputs_have_their_own_sidebar_section_directly_below_apps() {
             INPUTS_SECTION,
             1,
             WIDGETS_SECTION,
-            crate::state::SYSTEM_SECTION
+            crate::state::SYSTEM_SECTION,
+            crate::state::APPEARANCE_SECTION
         ]
     );
     let mut state = ready();

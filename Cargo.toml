@@ -1,6 +1,6 @@
 [package]
 name = "luma"
-version = "3.14.0"
+version = "3.15.0"
 edition = "2024"
 rust-version = "1.88"
 publish = false
@@ -37,6 +37,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 time = { version = "0.3", features = ["local-offset", "formatting", "parsing"] }
 ureq = { version = "3.4", default-features = false, features = ["rustls"] }
+tungstenite = { version = "0.30.0", default-features = false, features = [
+  "handshake",
+  "rustls-tls-webpki-roots",
+] }
 
 [profile.release]
 # Whole-program optimization reduces shipped code without using size-first

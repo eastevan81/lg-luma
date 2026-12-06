@@ -125,6 +125,12 @@ pub struct Reading {
     pub temperature: f64,
     pub code: u8,
     pub is_day: bool,
+    /// km/h at 10 m; older caches without it read as calm.
+    #[serde(default)]
+    pub wind_speed: f64,
+    /// For the Rude greeting's "change" lines.
+    #[serde(default)]
+    pub temperature_3h_ago: Option<f64>,
 }
 impl Reading {
     pub fn valid(self) -> bool {
@@ -141,10 +147,22 @@ pub fn parse_reading(value: &Value) -> Result<Reading, String> {
         .filter(|n| n.fract() == 0. && (0.0..=99.0).contains(n));
     let day = current["is_day"].as_f64().filter(|n| *n == 0. || *n == 1.);
     if let (Some(temperature), Some(code), Some(day)) = (temperature, code, day) {
+        let wind_speed = current["wind_speed_10m"]
+            .as_f64()
+            .filter(|n| n.is_finite() && (0.0..=500.0).contains(n))
+            .unwrap_or(0.);
+        // past_hours=3 puts the reading from three hours ago first.
+        let temperature_3h_ago = value["hourly"]["temperature_2m"]
+            .as_array()
+            .filter(|hours| hours.len() >= 4)
+            .and_then(|hours| hours[0].as_f64())
+            .filter(|n| n.is_finite() && (-100.0..=70.0).contains(n));
         let reading = Reading {
             temperature,
             code: code as u8,
             is_day: day == 1.,
+            wind_speed,
+            temperature_3h_ago,
         };
         if reading.valid() {
             return Ok(reading);

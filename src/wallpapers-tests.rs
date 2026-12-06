@@ -214,14 +214,14 @@ fn worker_reports_deletion_before_the_updated_catalog() {
     let item = store(&fixture.wallpapers(), &image(1920, 1080), || true).unwrap();
     let service = Service::new(&fixture.0.join("preferences.json"), true).unwrap();
     assert!(
-        matches!(service.receiver.recv_timeout(Duration::from_secs(5)).unwrap(), Event::Catalog(items) if items.len() == 1)
+        matches!(service.next_event(Duration::from_secs(5)).unwrap(), Event::Catalog(items) if items.len() == 1)
     );
     service.delete(item.id.clone(), "dunes".into());
     assert!(
-        matches!(service.receiver.recv_timeout(Duration::from_secs(5)).unwrap(), Event::Deleted(id, Ok(())) if id == item.id)
+        matches!(service.next_event(Duration::from_secs(5)).unwrap(), Event::Deleted(id, Ok(())) if id == item.id)
     );
     assert!(
-        matches!(service.receiver.recv_timeout(Duration::from_secs(5)).unwrap(), Event::Catalog(items) if items.is_empty())
+        matches!(service.next_event(Duration::from_secs(5)).unwrap(), Event::Catalog(items) if items.is_empty())
     );
     assert!(!item.directory.exists());
 }
@@ -522,18 +522,11 @@ fn session_closure_revokes_the_socket_and_reopening_rotates_the_capability() {
     let fixture = Fixture::new();
     let mut service = Service::new(&fixture.0.join("preferences.json"), true).unwrap();
     assert!(matches!(
-        service
-            .receiver
-            .recv_timeout(Duration::from_secs(3))
-            .unwrap(),
+        service.next_event(Duration::from_secs(3)).unwrap(),
         Event::Catalog(_)
     ));
     service.set_active(true);
-    let first = match service
-        .receiver
-        .recv_timeout(Duration::from_secs(3))
-        .unwrap()
-    {
+    let first = match service.next_event(Duration::from_secs(3)).unwrap() {
         Event::Session(generation, Ok(session)) => {
             assert_eq!(generation, service.generation());
             session
@@ -550,19 +543,12 @@ fn session_closure_revokes_the_socket_and_reopening_rotates_the_capability() {
     assert!(address.starts_with("127.0.0.1:"));
     service.set_active(false);
     assert!(matches!(
-        service
-            .receiver
-            .recv_timeout(Duration::from_secs(3))
-            .unwrap(),
+        service.next_event(Duration::from_secs(3)).unwrap(),
         Event::Ended(_)
     ));
     assert!(TcpStream::connect(address).is_err());
     service.set_active(true);
-    let second = match service
-        .receiver
-        .recv_timeout(Duration::from_secs(3))
-        .unwrap()
-    {
+    let second = match service.next_event(Duration::from_secs(3)).unwrap() {
         Event::Session(_, Ok(session)) => session,
         _ => panic!("Expected a new upload session"),
     };
@@ -570,10 +556,7 @@ fn session_closure_revokes_the_socket_and_reopening_rotates_the_capability() {
     assert_ne!(first.url.split('/').nth(3), second.url.split('/').nth(3));
     service.set_active(false);
     assert!(matches!(
-        service
-            .receiver
-            .recv_timeout(Duration::from_secs(3))
-            .unwrap(),
+        service.next_event(Duration::from_secs(3)).unwrap(),
         Event::Ended(_)
     ));
 }
@@ -582,16 +565,9 @@ fn session_closure_revokes_the_socket_and_reopening_rotates_the_capability() {
 fn cancelling_a_slow_request_releases_the_worker_without_waiting_for_the_body() {
     let fixture = Fixture::new();
     let mut service = Service::new(&fixture.0.join("preferences.json"), true).unwrap();
-    service
-        .receiver
-        .recv_timeout(Duration::from_secs(3))
-        .unwrap();
+    service.next_event(Duration::from_secs(3)).unwrap();
     service.set_active(true);
-    let info = match service
-        .receiver
-        .recv_timeout(Duration::from_secs(3))
-        .unwrap()
-    {
+    let info = match service.next_event(Duration::from_secs(3)).unwrap() {
         Event::Session(_, Ok(session)) => session,
         _ => panic!("Expected a session"),
     };
@@ -600,11 +576,44 @@ fn cancelling_a_slow_request_releases_the_worker_without_waiting_for_the_body() 
     write!(socket, "POST /{}/upload HTTP/1.1\r\nHost: {}\r\nX-Luma-Upload: {}\r\nContent-Type: image/jpeg\r\nContent-Length: 100000\r\n\r\npartial", parts[3], parts[2], parts[3]).unwrap();
     service.set_active(false);
     assert!(matches!(
-        service
-            .receiver
-            .recv_timeout(Duration::from_secs(3))
-            .unwrap(),
+        service.next_event(Duration::from_secs(3)).unwrap(),
         Event::Ended(_)
     ));
     assert!(catalog(&fixture.wallpapers()).is_empty());
+}
+
+#[test]
+fn uhd_uploads_keep_4k_variants_and_a_1080p_base() {
+    let fixture = Fixture::new();
+    let item = store(&fixture.wallpapers(), &image(3840, 2160), || true).unwrap();
+    for (name, size) in [
+        ("wallpaper.jpg", (1920, 1080)),
+        ("original.jpg", (1920, 1080)),
+        ("subtle.jpg", (1920, 1080)),
+        ("wallpaper@2x.jpg", (3840, 2160)),
+        ("original@2x.jpg", (3840, 2160)),
+        ("subtle@2x.jpg", (3840, 2160)),
+    ] {
+        let decoded = image::open(item.directory.join(name)).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), size, "{name}");
+    }
+    assert!(store(&fixture.wallpapers(), &image(2560, 1440), || true).is_err());
+    let used = directory_size(&fixture.wallpapers());
+    assert!(used > 0);
+}
+
+#[test]
+fn nas_pictures_of_any_size_are_cropped_to_16_9_and_only_two_are_kept() {
+    let fixture = Fixture::new();
+    let cache = fixture.0.join("nas-cache");
+    let portrait = prepare_remote(&cache, &image(1500, 2000)).unwrap();
+    let decoded = image::open(portrait.directory.join("wallpaper.jpg")).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (1920, 1080));
+    let large = prepare_remote(&cache, &image(4000, 2400)).unwrap();
+    assert!(large.directory.join("wallpaper@2x.jpg").is_file());
+    std::thread::sleep(Duration::from_millis(20));
+    let _third = prepare_remote(&cache, &image(800, 600)).unwrap();
+    let kept = fs::read_dir(&cache).unwrap().count();
+    assert_eq!(kept, 2);
+    assert!(!portrait.directory.exists());
 }

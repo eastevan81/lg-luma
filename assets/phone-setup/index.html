@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Phone setup · Luma</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="setup.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand"><img src="luma-mark.svg" alt="" /><span>luma</span></div>
+      </header>
+      <h1>Phone setup</h1>
+      <p class="intro">Connection details stay on your TV. Stored secrets are never shown again.</p>
+      <form id="form">
+        <h2>Home Assistant</h2>
+        <label class="field"
+          ><span>Address</span
+          ><input
+            id="ha_url"
+            type="text"
+            inputmode="url"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            placeholder="http://homeassistant.local:8123"
+        /></label>
+        <label class="field"
+          ><span>Long-lived access token</span
+          ><input
+            id="ha_token"
+            type="password"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            placeholder="Paste the token"
+        /></label>
+        <p class="hint">
+          In Home Assistant, sign in as the user for the TV, open your profile › Security ›
+          Long-lived access tokens › Create token. If the name homeassistant.local does not work on
+          the TV, use the IP address.
+        </p>
+        <button id="clear_ha" type="button" class="secondary wide">Remove Home Assistant</button>
+
+        <h2>NAS backgrounds (WebDAV)</h2>
+        <label class="field"
+          ><span>Folder address</span
+          ><input
+            id="webdav_url"
+            type="text"
+            inputmode="url"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            placeholder="http://192.168.1.20:5005/photo/TV"
+        /></label>
+        <label class="field"
+          ><span>User name</span
+          ><input
+            id="webdav_username"
+            type="text"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+        /></label>
+        <label class="field"
+          ><span>Password</span
+          ><input
+            id="webdav_password"
+            type="password"
+            autocomplete="off"
+            placeholder="Enter the password"
+        /></label>
+        <p class="hint">
+          On the Synology, install WebDAV Server and enable HTTP (port 5005). Use a user that can
+          only read the picture folder. JPEG, PNG and WebP pictures directly in that folder are
+          used.
+        </p>
+        <button id="clear_webdav" type="button" class="secondary wide">Remove NAS</button>
+
+        <div class="actions">
+          <button id="save" type="submit">Save to TV</button>
+        </div>
+      </form>
+      <p id="status" role="status" aria-live="polite"></p>
+      <footer>The TV checks the connections as soon as they are saved.</footer>
+    </main>
+  </body>
+</html>

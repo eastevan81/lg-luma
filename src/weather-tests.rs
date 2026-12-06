@@ -15,6 +15,8 @@ fn reading() -> Reading {
         temperature: 14.2,
         code: 2,
         is_day: true,
+        wind_speed: 0.,
+        temperature_3h_ago: None,
     }
 }
 fn preferences() -> Preferences {
@@ -81,6 +83,8 @@ fn api_readings_and_conditions_cover_invalid_data_and_night() {
             condition(Reading {
                 code,
                 is_day: day,
+                wind_speed: 0.,
+                temperature_3h_ago: None,
                 ..reading()
             })
             .icon,

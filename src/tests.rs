@@ -968,12 +968,13 @@ fn greeting_configuration_offers_date_and_name_options() {
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::DateFormat);
     assert!(!state.text_input_active());
+    // Style, date, date format, name, clear name.
     assert_eq!(
         controls(&state)
             .iter()
             .filter(|control| control.scrollable)
             .count(),
-        4
+        5
     );
     assert!(state.back().is_empty());
     assert!(state.subpage.is_none());
@@ -1447,6 +1448,11 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
     assert_eq!(state.activate(), vec![Effect::Quit]);
     state.back();
     assert_eq!(state.focus, Target::Sidebar(crate::state::SYSTEM_SECTION));
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(
+        state.focus,
+        Target::Sidebar(crate::state::APPEARANCE_SECTION)
+    );
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::Sidebar(0));
     assert_eq!(state.section, 0);
@@ -2099,6 +2105,8 @@ fn weather_units_save_without_replacing_celsius_cache_and_removal_keeps_city() {
             temperature: 14.2,
             code: 2,
             is_day: true,
+            wind_speed: 0.,
+            temperature_3h_ago: None,
         },
     });
     state.focus = Target::WeatherTemperature;
@@ -3044,7 +3052,7 @@ fn widgets_group_existing_settings_and_restore_each_parent_without_changing_pref
     }]);
     let saved = serde_json::to_value(&state.preferences).unwrap();
     state.open(2);
-    assert_eq!(SECTION_COUNT, 6);
+    assert_eq!(SECTION_COUNT, 7);
     assert!(
         !controls(&state)
             .iter()
@@ -3131,7 +3139,7 @@ fn widgets_are_localized_without_legacy_sidebar_entries() {
                 .iter()
                 .filter(|c| matches!(c.target, Target::Sidebar(_)))
                 .count(),
-            6
+            7
         );
         assert_eq!(
             page.controls
@@ -4199,4 +4207,50 @@ fn settings_app_cards_draw_shadows_faces_then_logos_like_the_drawer() {
             > 3
     );
     assert!(last_shadow < last_face && last_face < first_logo);
+}
+
+#[test]
+fn delete_all_data_asks_first_and_cancel_keeps_everything() {
+    use crate::state::{RESET_ROW, SYSTEM_SECTION};
+    let mut state = ready();
+    state.open(2);
+    state.section = SYSTEM_SECTION;
+    state.focus = Target::Setting(RESET_ROW);
+    assert!(state.activate().is_empty());
+    assert!(matches!(
+        state.overlay,
+        Some(crate::state::Overlay::ResetData)
+    ));
+    // The safe choice has focus.
+    assert_eq!(state.focus, Target::CancelDelete);
+    state.activate();
+    assert!(state.overlay.is_none());
+    assert_eq!(state.focus, Target::Setting(RESET_ROW));
+    state.activate();
+    state.focus = Target::ConfirmDelete;
+    assert_eq!(state.activate(), vec![Effect::DeleteAllData]);
+    assert!(state.overlay.is_none());
+}
+
+#[test]
+fn appearance_swatches_save_and_apply_to_focus() {
+    use crate::state::APPEARANCE_SECTION;
+    let mut state = ready();
+    state.open(2);
+    state.section = APPEARANCE_SECTION;
+    state.focus = Target::Accent(0);
+    state.direction(Direction::Right, &controls(&state));
+    assert_eq!(state.focus, Target::Accent(1));
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(
+        state.preferences.accent.colors(),
+        Some((0x4D9DF7, 0x4D9DF7))
+    );
+    let rendered = scene(&state);
+    assert!(
+        rendered
+            .draw
+            .iter()
+            .any(|draw| matches!(draw, crate::renderer::Draw::DiagonalShape(..)))
+    );
 }

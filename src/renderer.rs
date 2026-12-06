@@ -72,6 +72,8 @@ pub enum Draw {
     Glass(Rect, f32, Color),
     Shape(Rect, f32, f32, Color),
     RoundedGradient(Rect, f32, Color, Color),
+    /// Rounded fill (border 0) or ring with a top-left to bottom-right gradient.
+    DiagonalShape(Rect, f32, f32, Color, Color),
     Shadow(Rect, f32, f32, Color),
     Text(String, Rect, TextStyle, Color, bool),
     Image(String, Rect, f32, bool),
@@ -377,7 +379,7 @@ fn profile_skip(command: &Draw) -> bool {
         Draw::AppImage(..) => "app",
         Draw::Shape(..) => "shape",
         Draw::Glass(..) => "glass",
-        Draw::RoundedGradient(..) => "gradient",
+        Draw::RoundedGradient(..) | Draw::DiagonalShape(..) => "gradient",
         Draw::Shadow(..) => "shadow",
         Draw::Text(..) => "text",
         Draw::Clip(_) | Draw::EdgeFade(_) => return false,
@@ -498,6 +500,8 @@ impl PaintPrograms {
 }
 
 pub struct Renderer {
+    /// While set, quads interpolate their two colours diagonally (DiagonalShape).
+    diagonal: bool,
     /// Bakes resting glass interiors for the current backdrop (glass-bake.frag), or 0.
     glass_bake_program: GLuint,
     /// The baked interior and the (backdrop texture, drawable size, viewport) it was made for.
@@ -727,6 +731,7 @@ impl Renderer {
             program,
             glass_bake_program,
             glass_interior: None,
+            diagonal: false,
             glass_split: None,
             applied_fade: None,
             paint_size: None,
@@ -1000,8 +1005,14 @@ impl Renderer {
             let (px, py) = (part[x], part[y]);
             let fx = (px - rect.x) / rect.w;
             let fy = (py - rect.y) / rect.h;
+            // 45° in pixels: wide pills run mostly left to right.
+            let t = if self.diagonal {
+                (fx * rect.w + fy * rect.h) / (rect.w + rect.h)
+            } else {
+                fy
+            };
             let color: [f32; 4] =
-                std::array::from_fn(|i| colors[0][i] + (colors[1][i] - colors[0][i]) * fy);
+                std::array::from_fn(|i| colors[0][i] + (colors[1][i] - colors[0][i]) * t);
             self.vertices.extend_from_slice(&[
                 px,
                 py,
@@ -1822,8 +1833,11 @@ impl Renderer {
             && Path::new(path)
                 .parent()
                 .and_then(Path::file_name)
-                .is_some_and(|p| p == "wallpapers")
-        {
+                .is_some_and(|p| {
+                    p == "wallpapers"
+                        || p.to_string_lossy().starts_with("custom-")
+                        || p.to_string_lossy().starts_with("nas-")
+                }) {
             self.artwork_variants
                 .entry(path.into())
                 .or_insert_with(|| {
@@ -2230,6 +2244,24 @@ impl Renderer {
                     None,
                     self.translucent_interior(*rect, *radius),
                 ),
+                Draw::DiagonalShape(rect, radius, border, from, to) => {
+                    self.diagonal = true;
+                    self.gradient_quad(
+                        *rect,
+                        [0., 0., 1., 1.],
+                        *radius,
+                        *border,
+                        [*from, *to],
+                        self.white.id,
+                        None,
+                        if *border > 0. {
+                            Some(Hole::Skip(self.snap(*rect).inset(radius + border + 2.)))
+                        } else {
+                            self.translucent_interior(*rect, *radius)
+                        },
+                    );
+                    self.diagonal = false;
+                }
                 Draw::Shadow(rect, radius, blur, color) => {
                     let hole = self.cover_after(&commands[index..], *rect).map(Hole::Skip);
                     match self.shadow_texture(rect.inset(-*blur), *radius, *blur) {
@@ -2732,6 +2764,12 @@ impl Renderer {
                 );
             }
         }
+    }
+
+    /// Whether the picture at `path` (or its 4K variant) has been decoded and uploaded.
+    pub fn ready(&self, path: &str) -> bool {
+        let key = self.artwork_variants.get(path).map_or(path, String::as_str);
+        self.textures.get(key).is_some_and(Option::is_some)
     }
 
     pub fn stats(&self) -> &RenderStats {
