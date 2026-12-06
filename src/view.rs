@@ -687,7 +687,9 @@ pub fn scene(state: &State, assets: &Assets, now: OffsetDateTime) -> Scene {
         | Overlay::WidgetCatalog { .. }
         | Overlay::Keyboard
         | Overlay::WallpaperUpload
-        | Overlay::TileEditor),
+        | Overlay::TileEditor
+        | Overlay::PhoneSetup
+        | Overlay::ResetData),
     ) = &state.overlay
     {
         let anchor = match overlay {

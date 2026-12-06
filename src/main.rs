@@ -1974,10 +1974,7 @@ fn run() -> Result<(), String> {
                     ..
                 } if window_id == window.id() => match win_event {
                     WindowEvent::Hidden | WindowEvent::Minimized => {
-                        if matches!(
-                            state.overlay,
-                            Some(Overlay::WallpaperUpload | Overlay::TileEditor)
-                        ) {
+                        if state.companion_open() {
                             state.back();
                         }
                         wallpaper_service.set_active(false);
@@ -1999,10 +1996,7 @@ fn run() -> Result<(), String> {
                     WindowEvent::FocusLost => {
                         pointer_motion.reset();
                         if webos {
-                            if matches!(
-                                state.overlay,
-                                Some(Overlay::WallpaperUpload | Overlay::TileEditor)
-                            ) {
+                            if state.companion_open() {
                                 state.back();
                             }
                             wallpaper_service.set_active(false);
