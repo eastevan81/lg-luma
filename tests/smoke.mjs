@@ -188,9 +188,10 @@ try {
   assert.equal(drawerUp.page, 'Home');
   assert.deepEqual(drawerUp.focus, { App: home.apps[3] });
   assert.equal(drawerUp.modal, false);
-  const drawerToInputs = await scenario('drawer-to-inputs', 'home,down,up,up');
-  assert.equal(drawerToInputs.page, 'Home');
-  assert.deepEqual(drawerToInputs.focus, { Input: 'com.webos.app.hdmi1' });
+  // Home's header holds only the clock and settings; inputs are tiles in the dock.
+  const drawerToHeader = await scenario('drawer-to-header', 'home,down,up,up');
+  assert.equal(drawerToHeader.page, 'Home');
+  assert.equal(drawerToHeader.focus, 'SettingsMenu');
   const drawerToClock = await scenario('drawer-to-clock', 'home,down,up,right,right,right,up');
   assert.equal(drawerToClock.page, 'Home');
   assert.equal(drawerToClock.focus, 'SettingsMenu');
