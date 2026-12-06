@@ -159,6 +159,12 @@ pub enum Target {
     WallpaperSource,
     /// Backgrounds › NAS pictures: opens the folder browser.
     NasBrowse,
+    /// Backgrounds › Next picture: a new random background from the chosen source now.
+    NextWallpaper,
+    /// Backgrounds › Picture fit: Fill, Fit or Stretch for NAS pictures that are not 16:9.
+    WallpaperFit,
+    /// Backgrounds › Dimming: how strongly the gradient darkens the picture.
+    WallpaperDim,
     /// NAS browser: Folders or All pictures.
     NasView,
     /// NAS browser: use the open folder (or, at the start, every picture).
@@ -2435,17 +2441,43 @@ impl State {
                 }
                 return vec![];
             }
-            if self.focus == Target::NasBrowse {
-                match direction {
-                    Direction::Left => self.focus(Target::WallpaperSource, controls),
-                    Direction::Up => {
-                        let count = self.background_count();
-                        self.focus(
-                            Target::Background(count.saturating_sub(1) / 3 * 3),
-                            controls,
-                        );
+            if matches!(self.focus, Target::NasBrowse | Target::NextWallpaper) {
+                let last_row =
+                    Target::Background(self.background_count().saturating_sub(1) / 3 * 3);
+                match (self.focus.clone(), direction) {
+                    (Target::NasBrowse, Direction::Left) => {
+                        self.focus(Target::WallpaperSource, controls)
                     }
-                    Direction::Down | Direction::Right => {}
+                    (Target::NasBrowse, Direction::Right) => {
+                        self.focus(Target::NextWallpaper, controls)
+                    }
+                    (Target::NextWallpaper, Direction::Left) => {
+                        self.focus(Target::NasBrowse, controls)
+                    }
+                    (_, Direction::Up) => self.focus(last_row, controls),
+                    (_, Direction::Down) => self.focus(Target::WallpaperDim, controls),
+                    _ => {}
+                }
+                return vec![];
+            }
+            if matches!(self.focus, Target::WallpaperFit | Target::WallpaperDim) {
+                match (self.focus.clone(), direction) {
+                    (Target::WallpaperFit, Direction::Up) => {
+                        self.focus(Target::WallpaperSource, controls)
+                    }
+                    (Target::WallpaperFit, Direction::Right) => {
+                        self.focus(Target::WallpaperDim, controls)
+                    }
+                    (Target::WallpaperFit, Direction::Left) => {
+                        self.focus(Target::Sidebar(self.section), controls)
+                    }
+                    (Target::WallpaperDim, Direction::Up) => {
+                        self.focus(Target::NasBrowse, controls)
+                    }
+                    (Target::WallpaperDim, Direction::Left) => {
+                        self.focus(Target::WallpaperFit, controls)
+                    }
+                    _ => {}
                 }
                 return vec![];
             }
@@ -2509,7 +2541,7 @@ impl State {
                     }
                     Direction::Left => self.focus(Target::Sidebar(1), controls),
                     Direction::Right => self.focus(Target::NasBrowse, controls),
-                    Direction::Down => {}
+                    Direction::Down => self.focus(Target::WallpaperFit, controls),
                 }
                 return vec![];
             }
@@ -3116,6 +3148,29 @@ impl State {
                 return vec![Effect::Save, Effect::ConnectionsChanged];
             }
             Target::NasBrowse => return self.open_nas_browser(),
+            Target::NextWallpaper => {
+                if self.nas_busy {
+                    return vec![];
+                }
+                return self.pick_wallpaper(unix_now());
+            }
+            Target::WallpaperFit => {
+                self.preferences.wallpaper_fit = self.preferences.wallpaper_fit.next();
+                self.dirty = true;
+                let mut effects = vec![Effect::Save];
+                // Show the new fit on the NAS picture at once.
+                if self.preferences.background.starts_with("nas-") && !self.nas_busy {
+                    effects.extend(self.pick_wallpaper(unix_now()));
+                }
+                return effects;
+            }
+            Target::WallpaperDim => {
+                // 100 % → 90 % → … → 0 % → 100 %.
+                let dim = self.preferences.wallpaper_dim.min(100);
+                self.preferences.wallpaper_dim = if dim == 0 { 100 } else { dim - 10 };
+                self.dirty = true;
+                return vec![Effect::Save];
+            }
             Target::NasView => {
                 self.preferences.nas_all_pictures = !self.preferences.nas_all_pictures;
                 self.subpage = Some(Subpage::Nas(String::new()));
@@ -3290,9 +3345,7 @@ impl State {
             }
             Target::GreetingStyle => {
                 self.subpage = Some(Subpage::GreetingStyle);
-                self.focus = Target::Choice(usize::from(
-                    self.preferences.greeting_style == crate::greetings::GreetingStyle::Rude,
-                ));
+                self.focus = Target::Choice(self.preferences.greeting_style.index());
                 self.scroll = 0.;
                 if !self.preferences.reduced_motion {
                     self.panel_started = Some(Instant::now());
@@ -3849,8 +3902,8 @@ impl State {
                         self.preferences.date_format = crate::model::DateFormat::ALL[index.min(3)];
                     }
                     Some(Subpage::GreetingStyle) => {
-                        self.preferences.greeting_style =
-                            crate::greetings::GreetingStyle::ALL[index.min(1)];
+                        self.preferences.greeting_style = crate::greetings::GreetingStyle::ALL
+                            [index.min(crate::greetings::GreetingStyle::ALL.len() - 1)];
                     }
                     Some(Subpage::HaEntity(widget)) => {
                         let Some(entity) = self.ha.sorted().get(index).map(|e| e.id.clone()) else {

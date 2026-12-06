@@ -606,14 +606,49 @@ fn uhd_uploads_keep_4k_variants_and_a_1080p_base() {
 fn nas_pictures_of_any_size_are_cropped_to_16_9_and_only_two_are_kept() {
     let fixture = Fixture::new();
     let cache = fixture.0.join("nas-cache");
-    let portrait = prepare_remote(&cache, &image(1500, 2000)).unwrap();
+    let portrait = prepare_remote(&cache, &image(1500, 2000), Default::default()).unwrap();
     let decoded = image::open(portrait.directory.join("wallpaper.jpg")).unwrap();
     assert_eq!((decoded.width(), decoded.height()), (1920, 1080));
-    let large = prepare_remote(&cache, &image(4000, 2400)).unwrap();
+    let large = prepare_remote(&cache, &image(4000, 2400), Default::default()).unwrap();
     assert!(large.directory.join("wallpaper@2x.jpg").is_file());
     std::thread::sleep(Duration::from_millis(20));
-    let _third = prepare_remote(&cache, &image(800, 600)).unwrap();
+    let _third = prepare_remote(&cache, &image(800, 600), Default::default()).unwrap();
     let kept = fs::read_dir(&cache).unwrap().count();
     assert_eq!(kept, 2);
     assert!(!portrait.directory.exists());
+}
+
+#[test]
+fn ultrawide_pictures_fill_fit_or_stretch() {
+    use crate::model::WallpaperFit;
+    // 32:9, left half red and right half blue.
+    let wide = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(3200, 900, |x, _| {
+        if x < 1600 {
+            image::Rgb([255, 0, 0])
+        } else {
+            image::Rgb([0, 0, 255])
+        }
+    }));
+    let near = |p: &image::Rgb<u8>, c: [u8; 3]| p.0.iter().zip(c).all(|(a, b)| a.abs_diff(b) < 40);
+    for fit in WallpaperFit::ALL {
+        let out = fitted(&wide, fit);
+        assert_eq!(out.dimensions(), (1920, 1080), "{fit:?}");
+    }
+    // Fill cuts the sides off: the middle of the picture fills the screen, top to bottom.
+    let fill = fitted(&wide, WallpaperFit::Fill);
+    assert!(near(fill.get_pixel(10, 10), [255, 0, 0]));
+    assert!(near(fill.get_pixel(1910, 1070), [0, 0, 255]));
+    // Fit shows it whole in a 1920 × 540 band, with a dark blurred copy above and below.
+    let fit = fitted(&wide, WallpaperFit::Fit);
+    assert!(near(fit.get_pixel(5, 540), [255, 0, 0]));
+    assert!(near(fit.get_pixel(1915, 540), [0, 0, 255]));
+    let above = fit.get_pixel(960, 100);
+    assert!(above.0.iter().all(|c| *c < 130), "{above:?}");
+    // Stretch squeezes it: both halves reach the top and bottom edges.
+    let stretch = fitted(&wide, WallpaperFit::Stretch);
+    assert!(near(stretch.get_pixel(5, 5), [255, 0, 0]));
+    assert!(near(stretch.get_pixel(1915, 1075), [0, 0, 255]));
+    // A 16:9 picture is the same in every fit.
+    let normal = image::DynamicImage::ImageRgb8(image::RgbImage::new(1920, 1080));
+    assert_eq!(fitted(&normal, WallpaperFit::Fit), cover(&normal));
 }

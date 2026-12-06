@@ -1,5 +1,6 @@
-//! Greeting styles. "Classic" is Luma's time-of-day greeting; "Rude" is a weather-aware headline
-//! with a subtitle. The Rude lines, categories and selection rules are ported from
+//! Greeting styles. "Classic" is Luma's time-of-day greeting; "Nice", "Rude" and "Naughty" are
+//! weather-aware headlines with a subtitle, and "Random" picks one of those three for each
+//! rotation. The Rude lines, categories and selection rules are ported from
 //! funnymataleao/luma-webos-launcher 2.2.160 (MIT, © Luma contributors); see `greeting-phrases.md`.
 use crate::weather::Reading;
 use serde::{Deserialize, Serialize};
@@ -11,16 +12,47 @@ use std::time::Instant;
 pub enum GreetingStyle {
     #[default]
     Classic,
+    Nice,
     Rude,
+    Naughty,
+    Random,
 }
 
 impl GreetingStyle {
-    pub const ALL: [Self; 2] = [Self::Classic, Self::Rude];
+    pub const ALL: [Self; 5] = [
+        Self::Classic,
+        Self::Nice,
+        Self::Rude,
+        Self::Naughty,
+        Self::Random,
+    ];
     pub fn label_key(self) -> &'static str {
         match self {
             Self::Classic => "greetingClassic",
+            Self::Nice => "greetingNice",
             Self::Rude => "greetingRude",
+            Self::Naughty => "greetingNaughty",
+            Self::Random => "greetingRandom",
         }
+    }
+    pub fn hint_key(self) -> &'static str {
+        match self {
+            Self::Classic => "greetingClassicHint",
+            Self::Nice => "greetingNiceHint",
+            Self::Rude => "greetingRudeHint",
+            Self::Naughty => "greetingNaughtyHint",
+            Self::Random => "greetingRandomHint",
+        }
+    }
+    /// Weather headlines instead of the time-of-day greeting.
+    pub fn headlines(self) -> bool {
+        self != Self::Classic
+    }
+    pub fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|style| *style == self)
+            .unwrap_or(0)
     }
 }
 
@@ -113,12 +145,31 @@ pub struct Template {
     pub subtitle: String,
 }
 
+/// The Rude lines.
+#[cfg(test)]
 pub fn templates() -> &'static [Template] {
-    static TABLE: OnceLock<Vec<Template>> = OnceLock::new();
-    TABLE.get_or_init(|| {
+    templates_for(GreetingStyle::Rude)
+}
+
+/// The lines of one headline style; Classic and Random have none of their own.
+pub fn templates_for(style: GreetingStyle) -> &'static [Template] {
+    static NICE: OnceLock<Vec<Template>> = OnceLock::new();
+    static RUDE: OnceLock<Vec<Template>> = OnceLock::new();
+    static NAUGHTY: OnceLock<Vec<Template>> = OnceLock::new();
+    match style {
+        GreetingStyle::Nice => NICE.get_or_init(|| parse(include_str!("greeting-phrases-nice.md"))),
+        GreetingStyle::Naughty => {
+            NAUGHTY.get_or_init(|| parse(include_str!("greeting-phrases-naughty.md")))
+        }
+        _ => RUDE.get_or_init(|| parse(include_str!("greeting-phrases.md"))),
+    }
+}
+
+fn parse(source: &str) -> Vec<Template> {
+    {
         let mut current = None;
         let mut table = Vec::new();
-        for line in include_str!("greeting-phrases.md").lines() {
+        for line in source.lines() {
             if let Some(heading) = line.strip_prefix("## ") {
                 current = Category::from_label(heading.split_whitespace().next().unwrap_or(""));
             } else if let (Some(category), Some(phrase)) = (current, line.strip_prefix("- "))
@@ -132,7 +183,7 @@ pub fn templates() -> &'static [Template] {
             }
         }
         table
-    })
+    }
 }
 
 pub fn weather_category(reading: Reading, hour: u8) -> Category {
@@ -191,6 +242,7 @@ pub struct Engine {
     old_label: String,
     new_label: String,
     delta: i32,
+    chosen_style: Option<GreetingStyle>,
 }
 
 impl Engine {
@@ -198,6 +250,7 @@ impl Engine {
     /// preferences should be saved. Without a valid reading the Classic greeting is shown.
     pub fn sync(
         &mut self,
+        style: GreetingStyle,
         history: &mut Vec<DayRecord>,
         reading: Option<(Reading, i64)>,
         now: i64,
@@ -273,16 +326,30 @@ impl Engine {
             base
         };
         let bucket = now.div_euclid(3 * 3600);
+        // Random: one of the three headline styles per rotation, stable within it.
+        let style = if style == GreetingStyle::Random {
+            let mix = (bucket as u64)
+                .wrapping_mul(0x9e3779b97f4a7c15)
+                .rotate_left(29);
+            [
+                GreetingStyle::Nice,
+                GreetingStyle::Rude,
+                GreetingStyle::Naughty,
+            ][(mix % 3) as usize]
+        } else {
+            style
+        };
         if self
             .current
             .as_ref()
             .is_some_and(|p| p.category == category)
             && self.chosen_category == Some(category)
             && self.chosen_bucket == bucket
+            && self.chosen_style == Some(style)
         {
             return save;
         }
-        let choices: Vec<_> = templates()
+        let choices: Vec<_> = templates_for(style)
             .iter()
             .filter(|t| {
                 if t.category != category {
@@ -335,6 +402,7 @@ impl Engine {
         self.last_choice = Some(index);
         self.chosen_category = Some(category);
         self.chosen_bucket = bucket;
+        self.chosen_style = Some(style);
         save
     }
 }
@@ -360,8 +428,24 @@ pub fn accent_word(title: &str) -> Option<&str> {
     }
     title.split_whitespace().find(|token| {
         [
-            "oven", "fridge", "grey", "snow", "sun", "rain", "wind", "cold", "fog", "hot", "night",
+            "oven",
+            "fridge",
+            "grey",
+            "snow",
+            "sun",
+            "rain",
+            "wind",
+            "cold",
+            "fog",
+            "hot",
+            "night",
             "thunder",
+            "sexy",
+            "gorgeous",
+            "babe",
+            "lovely",
+            "beautiful",
+            "frost",
         ]
         .iter()
         .any(|key| token.to_ascii_lowercase().contains(key))
@@ -410,31 +494,151 @@ mod tests {
     fn stable_within_a_rotation() {
         let mut history = vec![];
         let mut engine = Engine::default();
-        engine.sync(&mut history, Some((reading(12., 0), 100)), 101, 10, 12);
+        engine.sync(
+            GreetingStyle::Rude,
+            &mut history,
+            Some((reading(12., 0), 100)),
+            101,
+            10,
+            12,
+        );
         let first = engine.current.clone().unwrap();
-        engine.sync(&mut history, Some((reading(12., 0), 100)), 300, 10, 12);
+        engine.sync(
+            GreetingStyle::Rude,
+            &mut history,
+            Some((reading(12., 0), 100)),
+            300,
+            10,
+            12,
+        );
         assert_eq!(engine.current, Some(first));
     }
     #[test]
     fn still_change_and_interpolation() {
         let mut history = vec![];
         let mut engine = Engine::default();
-        engine.sync(&mut history, Some((reading(3., 0), 100)), 100, 10, 12);
-        engine.sync(&mut history, Some((reading(3., 0), 90000)), 90000, 11, 12);
+        engine.sync(
+            GreetingStyle::Rude,
+            &mut history,
+            Some((reading(3., 0), 100)),
+            100,
+            10,
+            12,
+        );
+        engine.sync(
+            GreetingStyle::Rude,
+            &mut history,
+            Some((reading(3., 0), 90000)),
+            90000,
+            11,
+            12,
+        );
         assert_eq!(engine.current.as_ref().unwrap().category, Category::Still);
         let changed = Reading {
             temperature_3h_ago: Some(3.),
             ..reading(13., 0)
         };
-        engine.sync(&mut history, Some((changed, 90010)), 90010, 11, 12);
+        engine.sync(
+            GreetingStyle::Rude,
+            &mut history,
+            Some((changed, 90010)),
+            90010,
+            11,
+            12,
+        );
         assert_eq!(engine.current.as_ref().unwrap().category, Category::Change);
         assert!(!engine.current.as_ref().unwrap().subtitle.contains('{'));
     }
     #[test]
     fn no_weather_falls_back_to_classic() {
         let mut engine = Engine::default();
-        engine.sync(&mut vec![], None, 10, 1, 12);
+        engine.sync(GreetingStyle::Rude, &mut vec![], None, 10, 1, 12);
         assert!(engine.current.is_none());
+    }
+    #[test]
+    fn every_style_has_lines_for_every_case() {
+        use Category::*;
+        for style in [
+            GreetingStyle::Nice,
+            GreetingStyle::Naughty,
+            GreetingStyle::Rude,
+        ] {
+            let table = templates_for(style);
+            for category in [
+                ClearNice, Chilly, Cold, Frost, Hot, Cloudy, Rain, Thunder, Snow, Wind, Fog, Night,
+                Still, Change,
+            ] {
+                assert!(
+                    table.iter().any(|t| t.category == category),
+                    "{style:?} has no {category:?} line"
+                );
+            }
+            let still = |keyword: &str| {
+                table
+                    .iter()
+                    .any(|t| t.category == Still && t.title.to_ascii_lowercase().contains(keyword))
+            };
+            for keyword in ["cold", "raining", "grey", "hot"] {
+                assert!(still(keyword), "{style:?} has no Still line for {keyword}");
+            }
+            assert!(
+                table
+                    .iter()
+                    .any(|t| t.category == Change && !t.title.contains("colder"))
+            );
+            for row in table {
+                assert!(!row.title.is_empty() && !row.subtitle.is_empty());
+            }
+        }
+    }
+    #[test]
+    fn each_style_uses_its_own_lines_and_random_mixes_them() {
+        let line = |style, now| {
+            let mut engine = Engine::default();
+            engine.sync(style, &mut vec![], Some((reading(20., 0), 1)), now, 1, 12);
+            engine.current.unwrap().title
+        };
+        let has = |style, title: &str| templates_for(style).iter().any(|t| t.title == title);
+        assert!(has(GreetingStyle::Nice, &line(GreetingStyle::Nice, 10)));
+        assert!(has(
+            GreetingStyle::Naughty,
+            &line(GreetingStyle::Naughty, 10)
+        ));
+        assert!(has(GreetingStyle::Rude, &line(GreetingStyle::Rude, 10)));
+        let mut seen = std::collections::HashSet::new();
+        for bucket in 0..30 {
+            let title = line(GreetingStyle::Random, bucket * 3 * 3600 + 10);
+            for style in [
+                GreetingStyle::Nice,
+                GreetingStyle::Rude,
+                GreetingStyle::Naughty,
+            ] {
+                if has(style, &title) {
+                    seen.insert(style.label_key());
+                }
+            }
+        }
+        assert_eq!(seen.len(), 3);
+        // Switching the style picks a new line at once.
+        let mut engine = Engine::default();
+        let mut history = vec![];
+        engine.sync(
+            GreetingStyle::Rude,
+            &mut history,
+            Some((reading(20., 0), 1)),
+            10,
+            1,
+            12,
+        );
+        engine.sync(
+            GreetingStyle::Nice,
+            &mut history,
+            Some((reading(20., 0), 1)),
+            11,
+            1,
+            12,
+        );
+        assert!(has(GreetingStyle::Nice, &engine.current.unwrap().title));
     }
     #[test]
     fn highlights() {
