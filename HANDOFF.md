@@ -97,7 +97,7 @@ the ends the plain and shaded pictures are both drawn).
   (prepared into `nas-cache/posters/`, up to 20 kept). Status line: Starting / Playing / Failed
   with the reason. Each step is logged without the URL.
 
-3.17.0 (built locally, unit tests pass; **not yet pushed, CI not run, not TV-tested**):
+3.17.0 (published to the feed, CI run 18 passed, **not TV-tested**):
 
 - Videos: the status line shows the TV's real error (errorText / errorCode, NAS login removed).
   If Luma's own media call is refused, load/play/unload go through `luna-send -n 1 -a
