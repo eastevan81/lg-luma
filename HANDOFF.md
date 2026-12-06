@@ -1,4 +1,4 @@
-# Handoff: LumaEast 3.16.1 (branch `dev-3.15`)
+# Handoff: LumaEast 3.17.0 (branch `dev-3.15`)
 
 Personal fork of ecklf/lg-luma. App ID `com.east.luma`, title "LumaEast", installs beside the
 stock Luma. `main` holds the working stage 1 (3.14.0) and the Homebrew feed in `repo/`. This branch
@@ -97,9 +97,31 @@ the ends the plain and shaded pictures are both drawn).
   (prepared into `nas-cache/posters/`, up to 20 kept). Status line: Starting / Playing / Failed
   with the reason. Each step is logged without the URL.
 
+3.17.0 (built locally, unit tests pass; **not yet pushed, CI not run, not TV-tested**):
+
+- Videos: the status line shows the TV's real error (errorText / errorCode, NAS login removed).
+  If Luma's own media call is refused, load/play/unload go through `luna-send -n 1 -a
+  com.east.luma` as root (note: the video address with the NAS login is then briefly on that
+  process's command line on the TV). AGENTS.md prefers requests from the native process; this
+  is a fallback only, as agreed with the owner.
+- Background colour (Settings › Appearance): 14 gradient styles (`assets/wallpapers/*.svg`,
+  `GRADIENT_STYLES`); the built-in gallery tile and the fallback for a missing picture use the
+  chosen style. Uploaded pictures are read before the first frame, so a restart shows the last
+  picture instead of the fallback while the worker scans.
+- Slideshow (Settings › Appearance rows 50 to 54): after no input for Off/1/2/5/10/15 min
+  (default 5), full-screen unshaded pictures every 10 s/20 s/30 s/1 min/5 min (default 20 s),
+  Crossfade, Zoom and pan, Slide or Random, corner clock (shifts each minute) and optional name.
+  Uses the background source, shuffle bag and ready NAS pictures, pictures only. Any input ends
+  it and is not passed on (a key's release too). The picture fit follows Backgrounds › Picture
+  fit (no separate Fit/Fill setting).
+- Screen saver (`src/screensaver.rs`): on the first slideshow, Luma registers with
+  `com.webos.service.tvpower/power/registerScreenSaverRequest` and answers
+  `responseScreenSaverRequest` with `ack: false` only while the slideshow runs (true otherwise).
+  Falls back to a root `luna-send -a` subscription if refused. Unverified on the TV.
+
 ## Still to do
 
-1. Test 3.16.1 on the TV, especially videos, the picture pool and the drawer inputs.
+1. Test 3.17.0 on the TV: video error text, the slideshow, the screen saver hold.
 2. Ask the owner before any further push, CI run or publish.
 
 ## Building without nix (what worked in a sandbox without static.rust-lang.org)

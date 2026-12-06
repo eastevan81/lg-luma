@@ -13,6 +13,12 @@ the stock Luma). Additions in this fork:
   divider (an input can be kept off Home). Connected inputs are the first tiles of the app drawer;
   there are no input pills in the top corner. The clock menu has Next background.
 - Settings: long pages show a thin scroll bar that fades out.
+- Slideshow: after a while without remote input (Off, 1, 2, 5, 10 or 15 minutes; default 5),
+  pictures show full screen, changing every 10 s to 5 min (default 20 s) with Crossfade, Zoom and
+  pan, Slide or Random, an optional corner clock and picture name. Any key ends it. While it runs,
+  Luma asks the TV to hold back its own screen saver (Settings › Appearance).
+- Background colour: 14 gradient styles for the built-in background, which is also what shows
+  when a picture is missing.
 - Backgrounds: several uploads at once, 4K uploads, random picture at start or every 15 minutes
   (shuffled: every picture once before any repeats), pictures from a NAS over WebDAV (TV, NAS or
   both; folder browser; fill, fit or stretch), next picture, gradient dimming from 0 to 100 %,
@@ -208,7 +214,7 @@ No custom repository needs to be added manually.
 On your computer, replace `TV_IP`:
 
 ```sh
-scp -O dist/com.east.luma_3.16.1_arm.ipk root@TV_IP:/tmp/luma.ipk
+scp -O dist/com.east.luma_3.17.0_arm.ipk root@TV_IP:/tmp/luma.ipk
 ssh root@TV_IP
 ```
 
@@ -396,7 +402,7 @@ checksum-pinned SDL-webOS library; both downloads are cached under `.build/`.
 Output:
 
 ```text
-dist/com.east.luma_3.16.1_arm.ipk
+dist/com.east.luma_3.17.0_arm.ipk
 dist/sha256sums
 dist/repo.json
 dist/app-icon-large.png

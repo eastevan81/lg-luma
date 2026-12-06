@@ -2,8 +2,8 @@
 use crate::{
     i18n::Language,
     model::{
-        App, BACKGROUNDS, HOME_GRID_CELLS, HOME_GRID_COLUMNS, HOME_GRID_ROWS, HomeWidget, Input,
-        InputMode, WeatherIconStyle, WidgetPosition,
+        App, HOME_GRID_CELLS, HOME_GRID_COLUMNS, HOME_GRID_ROWS, HomeWidget, Input, InputMode,
+        WeatherIconStyle, WidgetPosition,
     },
     renderer::{Color, Draw, TextStyle, WHITE},
     state::{
@@ -44,6 +44,19 @@ pub struct Assets {
     pub metrics: BTreeMap<String, crate::font_metrics::Advances>,
     pub artwork: crate::app_artwork::Service,
 }
+/// The chosen colour style of the built-in background (a bundled one).
+fn gradient_style(state: &State) -> &str {
+    let style = state.preferences.gradient_style.as_str();
+    if crate::model::GRADIENT_STYLES
+        .iter()
+        .any(|(id, _)| *id == style)
+    {
+        style
+    } else {
+        crate::model::DEFAULT_BACKGROUND
+    }
+}
+
 impl Assets {
     pub fn load(root: PathBuf, webos: bool) -> Result<Self, String> {
         let load = |file: &str| {
@@ -83,6 +96,11 @@ impl Assets {
         })
     }
 
+    /// A background without the gradient, as the slideshow shows it.
+    pub(crate) fn slide(&self, state: &State, id: &str) -> String {
+        self.background_variant(state, id, false)
+    }
+
     fn background_variant(&self, state: &State, id: &str, shaded: bool) -> String {
         if let Some(item) = state
             .wallpapers
@@ -98,13 +116,15 @@ impl Assets {
                 item.image()
             };
         }
-        let id = if BACKGROUNDS.iter().any(|(known, _)| *known == id) {
-            id
-        } else {
-            crate::model::DEFAULT_BACKGROUND
-        };
+        // The built-in background, and what shows when a picture is missing: the chosen style.
+        let style = gradient_style(state);
         let suffix = if shaded { "" } else { "-plain" };
-        self.path(format!("wallpapers/{id}{suffix}.jpg"))
+        self.path(format!("wallpapers/{style}{suffix}.jpg"))
+    }
+
+    /// The gallery thumbnail of a built-in background, in the chosen colour style.
+    pub(crate) fn builtin_thumbnail(&self, state: &State) -> String {
+        self.path(format!("thumbnails/{}.jpg", gradient_style(state)))
     }
 
     fn width(&self, value: &str, style: TextStyle) -> f32 {
@@ -602,6 +622,9 @@ pub fn recents_replaces_page(state: &State) -> bool {
 }
 
 pub fn scene(state: &State, assets: &Assets, now: OffsetDateTime) -> Scene {
+    if let Some(show) = &state.slideshow {
+        return slideshow(state, assets, show, now);
+    }
     let mut out = Scene::with_accent(state);
     // One background at `alpha`: the plain picture, then the shaded one at the dim strength.
     let background = |out: &mut Scene, id: &str, alpha: f32| {
@@ -807,6 +830,111 @@ pub fn scene(state: &State, assets: &Assets, now: OffsetDateTime) -> Scene {
     }
     if let Some((notice, _)) = &state.notice {
         toast(&mut out, state, assets, notice);
+    }
+    out
+}
+
+/// The full-screen slideshow: only the pictures, with an optional corner clock and name.
+fn slideshow(
+    state: &State,
+    assets: &Assets,
+    show: &crate::state::Slideshow,
+    now: OffsetDateTime,
+) -> Scene {
+    use crate::model::SlideTransition;
+    let mut out = Scene::with_accent(state);
+    let screen = Rect::new(0., 0., 1920., 1080.);
+    out.shape(screen, 0., c(0, 1.));
+    let interval = f32::from(state.preferences.slideshow_interval);
+    let still = state.preferences.reduced_motion;
+    // Zoom and pan: up to 8 % larger over the picture's time, towards a corner that changes.
+    let zoomed = |count: u32, seconds: f32| {
+        if show.transition != SlideTransition::Zoom || still {
+            return screen;
+        }
+        let scale = 1. + 0.08 * (seconds / (interval + crate::state::SLIDE_FADE)).clamp(0., 1.);
+        let (w, h) = (1920. * scale, 1080. * scale);
+        let (ax, ay) = [(0., 0.), (1., 0.), (0., 1.), (1., 1.)][count as usize % 4];
+        Rect::new(-(w - 1920.) * ax, -(h - 1080.) * ay, w, h)
+    };
+    let picture = |out: &mut Scene, id: &str, rect: Rect, alpha: f32| {
+        let path = assets.slide(state, id);
+        out.draw.push(if alpha >= 1. {
+            Draw::Image(path, rect, 0., false)
+        } else {
+            Draw::TintedImage(path, rect, 0., false, [1., 1., 1., alpha])
+        });
+    };
+    let elapsed = show.changed.elapsed().as_secs_f32();
+    let current = &state.preferences.background;
+    match &state.previous_background {
+        Some((previous, start)) => {
+            let t = (start.elapsed().as_secs_f32() / state.background_fade).clamp(0., 1.);
+            let eased = t * t * (3. - 2. * t);
+            if show.transition == SlideTransition::Slide && !still {
+                let mut old = screen;
+                old.x = -1920. * eased;
+                let mut new = screen;
+                new.x = 1920. * (1. - eased);
+                picture(&mut out, previous, old, 1.);
+                picture(&mut out, current, new, 1.);
+            } else {
+                let previous_rect = zoomed(show.count.wrapping_sub(1), interval + elapsed);
+                picture(&mut out, previous, previous_rect, 1.);
+                picture(&mut out, current, zoomed(show.count, elapsed), eased);
+            }
+        }
+        None => picture(&mut out, current, zoomed(show.count, elapsed), 1.),
+    }
+    let language = state.preferences.language;
+    let shadowed = |out: &mut Scene, label: String, rect: Rect, style: TextStyle, alpha: f32| {
+        let mut shadow = rect;
+        shadow.x += 2.;
+        shadow.y += 2.;
+        out.text(label.clone(), shadow, style, c(0, 0.55 * alpha), false);
+        out.text(label, rect, style, c(0xffffff, alpha), false);
+    };
+    if state.preferences.slideshow_clock {
+        // Shifts a little every minute, gentler on OLED screens.
+        let minute = u32::from(now.minute());
+        let (dx, dy) = ((minute % 7) as f32 * 14., (minute % 5) as f32 * 10.);
+        let time = language.clock(now, state.preferences.hour_24, false);
+        let date = language.date(now);
+        let time_style = text(64., 500, -0.02);
+        let date_style = text(24., 500, 0.);
+        let width = assets
+            .width(&time, time_style)
+            .max(assets.width(&date, date_style))
+            .ceil()
+            + 4.;
+        let x = 1920. - 96. - width - dx;
+        let y = 1080. - 190. - dy;
+        shadowed(
+            &mut out,
+            time,
+            Rect::new(x, y, width, 76.),
+            time_style,
+            0.92,
+        );
+        shadowed(
+            &mut out,
+            date,
+            Rect::new(x, y + 80., width, 30.),
+            date_style,
+            0.8,
+        );
+    }
+    if state.preferences.slideshow_name
+        && let Some((_, _, name)) = &state.wallpaper_load
+        && !name.is_empty()
+    {
+        shadowed(
+            &mut out,
+            crate::webdav::name(name).to_owned(),
+            Rect::new(96., 1080. - 120., 1100., 30.),
+            text(22., 500, 0.),
+            0.75,
+        );
     }
     out
 }
@@ -4376,10 +4504,7 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
                 );
                 out.shadow(rect, 16., 15., 3., 0.13);
                 out.image(
-                    custom.map_or_else(
-                        || assets.path(format!("thumbnails/{id}.jpg")),
-                        |item| item.thumbnail(),
-                    ),
+                    custom.map_or_else(|| assets.builtin_thumbnail(state), |item| item.thumbnail()),
                     rect,
                     16.,
                     false,
@@ -5105,8 +5230,9 @@ fn market_settings(out: &mut Scene, state: &State, assets: &Assets, kind: HomeWi
 fn appearance_settings(out: &mut Scene, state: &State, assets: &Assets) {
     use crate::appearance::{GRADIENTS, SOLIDS, swatch_colors, swatch_name};
     use crate::state::{
-        ACCENT_FOCUS_ROW, ACCENT_HEADLINE_ROW, ACCENT_NAV_ROW, NAS_POOL_ROW, RESOLUTION_ROW,
-        SHADOW_STRENGTH_ROW, WIDGET_SHADOW_ROW,
+        ACCENT_FOCUS_ROW, ACCENT_HEADLINE_ROW, ACCENT_NAV_ROW, GRADIENT_STYLE_ROW, NAS_POOL_ROW,
+        RESOLUTION_ROW, SHADOW_STRENGTH_ROW, SLIDE_CLOCK_ROW, SLIDE_INTERVAL_ROW, SLIDE_NAME_ROW,
+        SLIDE_TRANSITION_ROW, SLIDESHOW_ROW, WIDGET_SHADOW_ROW,
     };
     let language = state.preferences.language;
     let s = state.scroll;
@@ -5207,6 +5333,21 @@ fn appearance_settings(out: &mut Scene, state: &State, assets: &Assets) {
         );
     }
     let preferences = &state.preferences;
+    let mut offset = 0.;
+    let slideshow_after = if preferences.slideshow_after == 0 {
+        language.t("stateOff").to_owned()
+    } else {
+        format!("{} min", preferences.slideshow_after)
+    };
+    let slide_interval = if preferences.slideshow_interval >= 60 {
+        format!("{} min", preferences.slideshow_interval / 60)
+    } else {
+        format!("{} s", preferences.slideshow_interval)
+    };
+    let style = crate::model::GRADIENT_STYLES
+        .iter()
+        .find(|(id, _)| *id == preferences.gradient_style)
+        .map_or("Midnight", |(_, name)| *name);
     let pool = if preferences.nas_pool == 0 {
         language.t("stateOff").to_owned()
     } else {
@@ -5217,7 +5358,7 @@ fn appearance_settings(out: &mut Scene, state: &State, assets: &Assets) {
     } else {
         "–"
     };
-    for (position, (index, key, value, description)) in [
+    for (index, key, value, description) in [
         (
             WIDGET_SHADOW_ROW,
             "widgetShadow",
@@ -5246,12 +5387,46 @@ fn appearance_settings(out: &mut Scene, state: &State, assets: &Assets) {
             pool.as_str(),
             Some(language.t("nasPoolHint")),
         ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+        (
+            GRADIENT_STYLE_ROW,
+            "gradientStyle",
+            style,
+            Some(language.t("gradientStyleHint")),
+        ),
+        (
+            SLIDESHOW_ROW,
+            "slideshow",
+            slideshow_after.as_str(),
+            Some(language.t("slideshowHint")),
+        ),
+        (
+            SLIDE_INTERVAL_ROW,
+            "slideInterval",
+            slide_interval.as_str(),
+            None,
+        ),
+        (
+            SLIDE_TRANSITION_ROW,
+            "slideTransition",
+            language.t(preferences.slideshow_transition.label_key()),
+            None,
+        ),
+        (
+            SLIDE_CLOCK_ROW,
+            "slideClock",
+            on_off(preferences.slideshow_clock),
+            None,
+        ),
+        (
+            SLIDE_NAME_ROW,
+            "slideName",
+            on_off(preferences.slideshow_name),
+            None,
+        ),
+    ] {
         let height = if description.is_some() { 90.7 } else { 72. };
-        let y = 560. + 3. * 84. + 24. + [0., 84., 186.7, 289.4][position] - s;
+        let y = 560. + 3. * 84. + 24. + offset - s;
+        offset += height + 12.;
         row(
             out,
             state,
@@ -5878,10 +6053,7 @@ fn options(out: &mut Scene, state: &State, assets: &Assets, id: &str, anchor: Op
             .wallpapers
             .iter()
             .find(|item| item.id == id)
-            .map_or_else(
-                || assets.path(format!("thumbnails/{id}.jpg")),
-                |item| item.thumbnail(),
-            );
+            .map_or_else(|| assets.builtin_thumbnail(state), |item| item.thumbnail());
         out.image(path, card, 16., false);
         out.border(card, 16., 1., c(0xffffff, 0.086));
     } else if let Some(app) = app.filter(|_| !shortcut) {

@@ -33,6 +33,7 @@ mod preload;
 mod raster;
 mod recents;
 mod renderer;
+mod screensaver;
 #[path = "scroll-preview.rs"]
 mod scroll_preview;
 mod sdl_events;
@@ -418,6 +419,7 @@ fn effects(
     for effect in effects {
         match effect {
             effect @ (Effect::NasPick
+            | Effect::ScreenSaver(_)
             | Effect::NasCheck
             | Effect::DeleteAllData
             | Effect::ConnectionsChanged) => state.deferred.push(effect),
@@ -953,6 +955,10 @@ fn run() -> Result<(), String> {
     let mut last_preview_key = (None, false, Target::NasView, 0, false, false);
     let mut ha_service = home_assistant::Service::new()?;
     state.nas_wallpapers = webdav::cached(&nas_cache);
+    // Show the last picture right away after a restart, not the fallback while scanning.
+    if options.script.is_empty() {
+        state.wallpapers = wallpapers::uploaded(&preferences_path);
+    }
     if state.preferences.webdav.configured() && options.script.is_empty() {
         webdav_service.send(webdav::Command::Check(state.preferences.webdav.clone()));
     }
@@ -1325,6 +1331,9 @@ fn run() -> Result<(), String> {
     let mut visible = !start_hidden;
     let mut running = true;
     let mut queued_event = None;
+    // A key that ended the slideshow: its release is ignored too.
+    let mut swallowed_key: Option<Option<sdl2::keyboard::Keycode>> = None;
+    let mut screen_saver = screensaver::Holder::default();
     // SDL starts text input during video init. Keep it off until Luma's keyboard opens: on
     // webOS 4 some remote keys otherwise arrive as TEXTINPUT with invalid UTF-8, and sdl2
     // panics converting them ("Invalid TextInput string") before Luma sees the event.
@@ -1460,8 +1469,51 @@ fn run() -> Result<(), String> {
             wallpapers_scanned,
             launched.elapsed(),
         );
+        // The slideshow after a while without input, and its next picture when due.
+        screen_saver.poll();
+        if focused && visible && state.slideshow_due() {
+            eprintln!("Luma slideshow: start");
+            let started = state.start_slideshow();
+            running &= effects(
+                started,
+                &mut state,
+                &platform,
+                &preferences_path,
+                &weather_service,
+                &wallpaper_service,
+                &webhook_service,
+                &updates,
+            );
+        }
+        if state.slideshow.is_some() && !(focused && visible) {
+            let ended = state.end_slideshow();
+            running &= effects(
+                ended,
+                &mut state,
+                &platform,
+                &preferences_path,
+                &weather_service,
+                &wallpaper_service,
+                &webhook_service,
+                &updates,
+            );
+        }
+        if state.slide_due() {
+            let picked = state.pick_wallpaper(unix);
+            running &= effects(
+                picked,
+                &mut state,
+                &platform,
+                &preferences_path,
+                &weather_service,
+                &wallpaper_service,
+                &webhook_service,
+                &updates,
+            );
+        }
         if focused
             && visible
+            && state.slideshow.is_none()
             && state.overlay.is_none()
             && state.moving.is_none()
             && state.deleting_wallpaper.is_none()
@@ -1667,9 +1719,15 @@ fn run() -> Result<(), String> {
                     selection: state.preferences.nas_selection.clone(),
                     exclude: String::new(),
                     fit: state.preferences.wallpaper_fit,
-                    kind: state.preferences.background_type,
+                    // The slideshow shows pictures only.
+                    kind: if state.slideshow.is_some() {
+                        model::BackgroundType::Pictures
+                    } else {
+                        state.preferences.background_type
+                    },
                     pool: usize::from(state.preferences.nas_pool),
                 }),
+                state::Effect::ScreenSaver(hold) => screen_saver.hold(hold),
                 state::Effect::Save => {
                     if let Err(error) = storage::save(&preferences_path, &state.preferences) {
                         eprintln!("{error}");
@@ -2024,6 +2082,35 @@ fn run() -> Result<(), String> {
             };
             if script_owns_input && external_input {
                 continue;
+            }
+            // Any input counts as activity; while the slideshow runs it only ends it (the key
+            // itself, and its release, do nothing else).
+            if external_input || controller_input {
+                if let (Some(key), Event::KeyUp { keycode, .. }) = (swallowed_key, &event)
+                    && *keycode == key
+                {
+                    swallowed_key = None;
+                    continue;
+                }
+                state.idle_since = Instant::now();
+                if state.slideshow.is_some() {
+                    if let Event::KeyDown { keycode, .. } = &event {
+                        swallowed_key = Some(*keycode);
+                    }
+                    press = None;
+                    let ended = state.end_slideshow();
+                    running &= effects(
+                        ended,
+                        &mut state,
+                        &platform,
+                        &preferences_path,
+                        &weather_service,
+                        &wallpaper_service,
+                        &webhook_service,
+                        &updates,
+                    );
+                    continue;
+                }
             }
             // As Home, these go to /tmp/luma-home.log and show whether a relaunch reached the
             // compositor.

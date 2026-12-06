@@ -80,10 +80,12 @@ export function normalizeAndVerifyPackage(bytes, manifest) {
       (file) =>
         file.type !== '5' &&
         /\/assets\/(?:wallpapers|thumbnails)\//.test(file.name) &&
-        !/^midnight(?:-plain)?(?:@2x)?\.(?:jpg|glass\.png)$/.test(file.name.split('/').at(-1)),
+        !/^(?:midnight|ocean|forest|aurora|sky|plum|rose|wine|ember|sunset|gold|sand|slate|graphite)(?:-plain)?(?:@2x)?\.(?:jpg|glass\.png)$/.test(
+          file.name.split('/').at(-1),
+        ),
     )
   )
-    throw new Error('The IPK must only bundle Midnight wallpaper assets.');
+    throw new Error('The IPK must only bundle the built-in gradient wallpaper assets.');
   const vectorManifest = owned.find((file) => file.name.endsWith('/assets/vector-artwork.json'));
   const vectorAssets = vectorManifest && JSON.parse(vectorManifest.data.toString());
   if (
