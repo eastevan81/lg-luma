@@ -34,7 +34,7 @@ pub mod discovery {
     use serde::{Deserialize, Serialize};
     use std::{io::Read, sync::mpsc, thread, time::Duration};
 
-    const FEED: &str = "https://raw.githubusercontent.com/eastevan81/luma-custom/main/repo/repo.json";
+    const FEED: &str = "https://raw.githubusercontent.com/eastevan81/lg-luma/main/repo/repo.json";
     const LIMIT: usize = 256 * 1024;
 
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -47,7 +47,7 @@ pub mod discovery {
         Failed,
     }
 
-    /// Fork: checks eastevan81/luma-custom, never the upstream feed.
+    /// Fork: checks eastevan81/lg-luma, never the upstream feed.
     pub fn public_checks_enabled(scripted: bool, simulated: bool) -> bool {
         !scripted && !simulated
     }
@@ -304,10 +304,10 @@ use std::{
     time::Instant,
 };
 
-pub const FEED: &str = "https://raw.githubusercontent.com/eastevan81/luma-custom/main/repo/repo.json";
+pub const FEED: &str = "https://raw.githubusercontent.com/eastevan81/lg-luma/main/repo/repo.json";
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 /// Only IPKs from this project's own release assets are installed.
-const RELEASES: &str = "https://raw.githubusercontent.com/eastevan81/luma-custom/main/repo/";
+const RELEASES: &str = "https://raw.githubusercontent.com/eastevan81/lg-luma/main/repo/";
 /// A fresh directory per attempt; never truncate a predictable path in shared /tmp.
 fn download_directory() -> Result<(String, PathBuf), String> {
     use ring::rand::SecureRandom;
@@ -648,7 +648,7 @@ mod tests {
     }
 
     const URL: &str =
-        "https://raw.githubusercontent.com/eastevan81/luma-custom/main/repo/com.east.luma_9.0.0_arm.ipk";
+        "https://raw.githubusercontent.com/eastevan81/lg-luma/main/repo/com.east.luma_9.0.0_arm.ipk";
 
     #[test]
     fn attempt_paths_are_private_unique_and_results_are_terminal_only_when_finished() {

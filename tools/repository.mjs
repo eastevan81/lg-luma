@@ -14,7 +14,7 @@ const requestedTag =
 if (requestedTag && requestedTag !== tag)
   throw new Error(`Release tag must be ${tag}, matching the packaged app version.`);
 
-const repository = process.env.GITHUB_REPOSITORY || 'eastevan81/luma-custom';
+const repository = process.env.GITHUB_REPOSITORY || 'eastevan81/lg-luma';
 if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('Invalid GitHub repository name.');
 const sourceUrl = `https://github.com/${repository}`;
 // Fork: feed, IPK and icon live in the repo's repo/ folder (no GitHub release needed).
