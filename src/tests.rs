@@ -938,21 +938,42 @@ fn reordering_skips_hidden_and_unavailable_favorite_slots() {
 fn settings_header_moves_between_controls_without_switching_pages() {
     let mut state = ready();
     state.open(2);
-    let last = state
-        .inventory
-        .inputs
-        .iter()
-        .rfind(|input| state.preferences.input_visible(input))
-        .unwrap()
-        .id
-        .clone();
-    state.focus = Target::Input(last.clone());
+    // The header holds only the clock: no input pills, on any page.
+    let rendered = scene(&state);
+    assert!(
+        !rendered
+            .controls
+            .iter()
+            .any(|control| matches!(control.target, Target::Input(_)))
+    );
+    state.focus = Target::SettingsMenu;
     state.direction(Direction::Right, &controls(&state));
     assert_eq!(state.page, Page::Settings);
     assert_eq!(state.focus, Target::SettingsMenu);
-    state.direction(Direction::Left, &controls(&state));
-    assert_eq!(state.page, Page::Settings);
-    assert_eq!(state.focus, Target::Input(last));
+}
+
+#[test]
+fn connected_inputs_are_the_first_drawer_tiles() {
+    let mut state = ready();
+    let first = state.drawer_inputs()[0].id.clone();
+    // Also an input kept off Home.
+    state
+        .preferences
+        .input_modes
+        .insert(first.clone(), crate::model::InputMode::NotHome);
+    state.open(1);
+    let targets = state.drawer_targets();
+    assert_eq!(targets[0], Target::Input(first.clone()));
+    let rendered = scene(&state);
+    assert!(
+        rendered
+            .controls
+            .iter()
+            .any(|control| control.target == Target::Input(first.clone()))
+    );
+    state.focus = targets[0].clone();
+    state.direction(Direction::Right, &controls(&state));
+    assert_eq!(state.focus, targets[1]);
 }
 
 #[test]

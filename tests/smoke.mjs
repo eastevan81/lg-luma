@@ -203,6 +203,7 @@ try {
   assert.equal(clockMenu.modal, true);
   assert.ok(clockMenu.ui_text.includes('Launcher settings'));
   assert.ok(clockMenu.ui_text.includes('Device settings'));
+  assert.ok(clockMenu.ui_text.includes('Next background'));
   for (const [name, environment] of [
     ['control-center-gles', { LUMA_GLES: '1' }],
     ['control-center-fallback', { LUMA_GLASS: '0' }],

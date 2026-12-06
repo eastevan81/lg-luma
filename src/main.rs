@@ -1555,7 +1555,26 @@ fn run() -> Result<(), String> {
             state.dirty = true;
         }
         // NAS pictures.
-        if state.video.is_none() && video_player.active() {
+        while let Ok(event) = video_player.receiver.try_recv() {
+            match event {
+                video::Event::Playing(name) if state.video_awaited(&name) => {
+                    eprintln!("Luma video: playing {name}");
+                    state.video_ready(name);
+                }
+                video::Event::Playing(name) => {
+                    eprintln!("Luma video: {name} is no longer wanted");
+                    video_player.stop();
+                }
+                video::Event::Failed(name, error) => {
+                    eprintln!("Luma video: {name} failed: {error}");
+                    state.video_failed(name, error);
+                }
+            }
+        }
+        if state.video.is_none()
+            && !matches!(state.video_status, Some(state::VideoStatus::Starting(_)))
+            && video_player.active()
+        {
             video_player.stop();
         }
         while let Ok(event) = webdav_service.receiver.try_recv() {
@@ -1584,18 +1603,16 @@ fn run() -> Result<(), String> {
                     state.nas_browse_clamp();
                     state.dirty = true;
                 }
-                webdav::Event::Video { url, name } => {
+                webdav::Event::Video { url, name, poster } => {
                     webdav_service.busy = false;
-                    match video_player.play(&url) {
-                        Ok(()) => state.video_ready(name),
-                        Err(error) => {
-                            eprintln!("Luma video: {error}");
-                            state.nas_busy = false;
-                            state.wallpaper_pending = None;
-                            state.nas_error = Some(error);
-                            state.dirty = true;
-                        }
+                    // A same-name picture next to the video shows while the video starts.
+                    if let Some(poster) = poster {
+                        state.nas_ready(poster, name.clone());
+                        state.nas_busy = true;
                     }
+                    eprintln!("Luma video: starting {name}");
+                    state.video_starting(name.clone());
+                    video_player.play(url, name);
                 }
                 webdav::Event::Preview(path) => {
                     let file = webdav_service.preview_path(&state.preferences.webdav, &path);
@@ -1651,6 +1668,7 @@ fn run() -> Result<(), String> {
                     exclude: String::new(),
                     fit: state.preferences.wallpaper_fit,
                     kind: state.preferences.background_type,
+                    pool: usize::from(state.preferences.nas_pool),
                 }),
                 state::Effect::Save => {
                     if let Err(error) = storage::save(&preferences_path, &state.preferences) {

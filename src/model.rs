@@ -583,6 +583,8 @@ pub struct Preferences {
     pub widget_shadow_strength: ShadowStrength,
     /// Render at 3840×2160 (experimental, applied on restart).
     pub resolution_4k: bool,
+    /// NAS pictures kept prepared on the TV, so the next one shows at once (0: none).
+    pub nas_pool: u8,
     pub home_assistant: HomeAssistantSettings,
     /// Home Assistant entity widgets, 1×1 each.
     pub ha_widgets: Vec<HaWidgetSettings>,
@@ -828,6 +830,7 @@ impl Default for Preferences {
             widget_shadow: WidgetShadow::default(),
             widget_shadow_strength: ShadowStrength::default(),
             resolution_4k: false,
+            nas_pool: 10,
             nas_all_pictures: false,
             home_assistant: HomeAssistantSettings::default(),
             ha_widgets: vec![],

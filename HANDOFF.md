@@ -1,6 +1,6 @@
-# Handoff: Luma Custom 3.15.0 (branch `dev-3.15`)
+# Handoff: LumaEast 3.16.1 (branch `dev-3.15`)
 
-Personal fork of ecklf/lg-luma. App ID `com.east.luma`, title "Luma Custom", installs beside the
+Personal fork of ecklf/lg-luma. App ID `com.east.luma`, title "LumaEast", installs beside the
 stock Luma. `main` holds the working stage 1 (3.14.0) and the Homebrew feed in `repo/`. This branch
 holds all new features; it has **not** been built as an IPK or tested on the TV yet.
 
@@ -77,9 +77,29 @@ the ends the plain and shaded pictures are both drawn).
 - Naughty lines rewritten (99, flirty, not sexual). Six new input icons: AV receiver, speaker,
   soundbar, headphones, set-top box, projector.
 
+3.16.1 (built locally, unit tests pass; **not yet pushed, CI not run, not TV-tested**):
+
+- Installed title is now LumaEast (app ID unchanged).
+- Home clip reaches the top of the screen, so the greeting and its glow are not cut off. Glow and
+  Glass card draw one shape per group of nearby widget content, fitted to the text's real width.
+- No input pills in the header on any page. Connected inputs (also Not on Home) are the first
+  tiles of the app drawer grid and are navigable there.
+- Clock menu: Next background (third entry).
+- Settings: thin scroll bar on the right of long pages, fades out 2 s after the last scroll.
+- Appearance: colour and gradient swatches have a glass rim. New row Ready NAS pictures
+  (Off, 5, 10, 20; default 10): prepared pictures in `nas-cache/pool/` with a `source.txt`
+  (hashed folder and login, fit, NAS path); a pick takes one at once and the worker refills one
+  at a time between commands, using the shuffle bag.
+- NAS line counts pictures, videos and other files (hidden and system files are not counted).
+- Fit pictures get black bars instead of a blurred fill.
+- Videos: media calls run on their own thread with 15 s timeouts; the picture stays until the
+  video plays, then fades out over 1.5 s. A picture with the same name is the start frame
+  (prepared into `nas-cache/posters/`, up to 20 kept). Status line: Starting / Playing / Failed
+  with the reason. Each step is logged without the URL.
+
 ## Still to do
 
-1. Test 3.16.0 on the TV, especially 4K, videos and input tiles.
+1. Test 3.16.1 on the TV, especially videos, the picture pool and the drawer inputs.
 2. Ask the owner before any further push, CI run or publish.
 
 ## Building without nix (what worked in a sandbox without static.rust-lang.org)

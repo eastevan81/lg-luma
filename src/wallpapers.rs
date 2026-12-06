@@ -483,7 +483,6 @@ fn filter_for(from: u32, to: u32) -> image::imageops::FilterType {
 /// darkened copy of itself, or the whole picture squeezed to 16:9. The same sizes as `cover`.
 pub fn fitted(image: &image::DynamicImage, fit: crate::model::WallpaperFit) -> image::RgbImage {
     use crate::model::WallpaperFit;
-    use image::imageops::FilterType;
     let (w, h) = (image.width().max(1), image.height().max(1));
     // Already 16:9 (within a pixel): every fit is the same.
     let ratio_matches = (i64::from(w) * 9 - i64::from(h) * 16).abs() <= 16;
@@ -498,15 +497,8 @@ pub fn fitted(image: &image::DynamicImage, fit: crate::model::WallpaperFit) -> i
     if fit == WallpaperFit::Stretch {
         return flatten(&image.resize_exact(tw, th, filter_for(w, tw)));
     }
-    // A tiny cover, scaled up again, is a cheap and smooth blur.
-    let small =
-        image::DynamicImage::ImageRgb8(cover(image)).resize_exact(48, 27, FilterType::Triangle);
-    let mut canvas = flatten(&small.resize_exact(tw, th, FilterType::Triangle));
-    for pixel in canvas.pixels_mut() {
-        for channel in pixel.0.iter_mut() {
-            *channel = (f32::from(*channel) * 0.45).round() as u8;
-        }
-    }
+    // Fit shows the whole picture with black bars, like a TV showing a film.
+    let mut canvas = image::RgbImage::new(tw, th);
     let scale = (tw as f32 / w as f32).min(th as f32 / h as f32);
     let inner = flatten(&image.resize(tw, th, filter_for(w, (w as f32 * scale) as u32)));
     let x = (tw - inner.width().min(tw)) / 2;
@@ -692,6 +684,27 @@ pub fn prepare_remote(
     }
     create_directory(directory)?;
     // Keep the two newest: the current picture and the one it may still be fading from.
+    keep_newest_remote(directory, 1);
+    let id = format!("nas-{}", random_id()?);
+    write_item(directory, id, full, || true)
+}
+
+/// Prepares a NAS picture without removing others (the kept-ready pool).
+pub fn prepare_pooled(
+    directory: &Path,
+    bytes: &[u8],
+    fit: crate::model::WallpaperFit,
+) -> Result<Wallpaper, String> {
+    let image = decode_remote(bytes)?;
+    let full = fitted(&image, fit);
+    drop(image);
+    fs::create_dir_all(directory).map_err(|e| e.to_string())?;
+    let id = format!("nas-{}", random_id()?);
+    write_item(directory, id, full, || true)
+}
+
+/// Removes prepared NAS pictures in `directory` except the `keep` newest.
+pub fn keep_newest_remote(directory: &Path, keep: usize) {
     let mut old: Vec<_> = fs::read_dir(directory)
         .map(|entries| {
             entries
@@ -702,11 +715,9 @@ pub fn prepare_remote(
         })
         .unwrap_or_default();
     old.sort();
-    for (_, path) in old.iter().rev().skip(1) {
+    for (_, path) in old.iter().rev().skip(keep) {
         let _ = fs::remove_dir_all(path);
     }
-    let id = format!("nas-{}", random_id()?);
-    write_item(directory, id, full, || true)
 }
 
 fn write_item(

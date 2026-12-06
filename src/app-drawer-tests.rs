@@ -96,6 +96,8 @@ fn app_navigation_with_one_or_no_apps_stays_valid() {
 
     // All but one app are pinned, leaving a one-item drawer.
     let mut state = ready();
+    // Connected inputs lead the drawer grid; this case is about apps alone.
+    state.inventory.inputs.clear();
     state.inventory.apps.truncate(7);
     state.preferences.favorites = Some(
         state.inventory.apps[..6]

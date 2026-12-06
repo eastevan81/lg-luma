@@ -9,6 +9,21 @@ use crate::weather::{self, Unit};
 use serde::Serialize;
 use std::time::{Duration, Instant};
 
+/// How long the picture takes to fade out once a video plays beneath it, in seconds.
+pub const VIDEO_FADE: f32 = 1.5;
+
+/// Where the last NAS video start stands.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VideoStatus {
+    Starting(String),
+    Playing(String),
+    /// The video's name and why it did not start.
+    Failed(String, String),
+}
+
+/// The settings scroll bar stays for this long after a scroll, the last part fading out.
+const SCROLL_BAR_SHOWN: Duration = Duration::from_millis(2000);
+const SCROLL_BAR_HOLD: f32 = 1.4;
 pub const WIDGETS_SECTION: usize = 2;
 pub const SYSTEM_SECTION: usize = 3;
 pub const APPS_SECTION: usize = 4;
@@ -23,6 +38,10 @@ pub const ACCENT_HEADLINE_ROW: usize = 32;
 pub const WIDGET_SHADOW_ROW: usize = 33;
 pub const SHADOW_STRENGTH_ROW: usize = 34;
 pub const RESOLUTION_ROW: usize = 35;
+/// How many NAS pictures are kept ready on the TV.
+pub const NAS_POOL_ROW: usize = 36;
+/// The choices for the kept-ready NAS pictures.
+pub const NAS_POOL_SIZES: [u8; 4] = [0, 5, 10, 20];
 /// System rows: phone setup (Home Assistant, NAS) and delete all data.
 pub const PHONE_SETUP_ROW: usize = 40;
 pub const RESET_ROW: usize = 41;
@@ -96,6 +115,8 @@ pub enum Target {
     SettingsMenu,
     LumaSettings,
     TvSettings,
+    /// Clock menu: a new background now.
+    NextBackground,
     InstallUpdate,
     ConfirmUpdate,
     CheckUpdates,
@@ -360,6 +381,9 @@ pub struct State {
     pub home_scroll: f32,
     pub drawer_visibility: f32,
     drawer_updated: Instant,
+    /// The page and scroll the scroll bar last saw, and when it last changed.
+    scroll_seen: (f32, usize, Option<Subpage>),
+    scroll_shown: Option<Instant>,
     input_status_visibility: std::collections::BTreeMap<String, f32>,
     pub overlay: Option<Overlay>,
     pub moving: Option<String>,
@@ -411,6 +435,10 @@ pub struct State {
     pub nas_busy: bool,
     /// The NAS video playing as the background (experimental), by its NAS path.
     pub video: Option<String>,
+    /// When the video started, to fade the picture above it out.
+    pub video_started: Option<Instant>,
+    /// The last video start, for the line under the backgrounds.
+    pub video_status: Option<VideoStatus>,
     pub ha: crate::home_assistant::HaState,
     pub phone_setup: Option<Result<crate::companion::Session, String>>,
     /// Effects for workers the generic effect handler does not own (NAS, reset).
@@ -448,6 +476,8 @@ impl State {
             home_scroll: 0.,
             drawer_visibility: 0.,
             drawer_updated: Instant::now(),
+            scroll_seen: (0., 0, None),
+            scroll_shown: None,
             input_status_visibility: std::collections::BTreeMap::new(),
             overlay: None,
             moving: None,
@@ -485,6 +515,8 @@ impl State {
             nas_previews: std::collections::HashMap::new(),
             nas_busy: false,
             video: None,
+            video_started: None,
+            video_status: None,
             ha: crate::home_assistant::HaState::default(),
             phone_setup: None,
             deferred: vec![],
@@ -586,6 +618,26 @@ impl State {
             .min(0.05);
         self.drawer_updated = now;
         self.animate_input_status(dt);
+        if self.page == Page::Settings {
+            let seen = (self.scroll, self.section, self.subpage.clone());
+            if seen != self.scroll_seen {
+                self.scroll_seen = seen;
+                self.scroll_shown = Some(now);
+                self.dirty = true;
+            }
+        }
+        if let Some(started) = self.video_started {
+            self.dirty = true;
+            if now.duration_since(started).as_secs_f32() >= VIDEO_FADE {
+                self.video_started = None;
+            }
+        }
+        if let Some(shown) = self.scroll_shown {
+            self.dirty = true;
+            if now.duration_since(shown) >= SCROLL_BAR_SHOWN {
+                self.scroll_shown = None;
+            }
+        }
         if self.drawer_visibility != goal {
             self.drawer_visibility = if self.preferences.reduced_motion {
                 goal
@@ -649,6 +701,7 @@ impl State {
             || self.pressed.as_ref() == Some(&target)
     }
 
+    #[cfg(test)]
     pub fn input_status_progress(&self, id: &str) -> f32 {
         let goal = if self.input_status_active(id) { 1. } else { 0. };
         let t = if self.preferences.reduced_motion {
@@ -707,6 +760,8 @@ impl State {
                     || self.recents.cards_animating(self.pointer)))
             || self.previous_background.is_some()
             || self.panel_started.is_some()
+            || self.scroll_shown.is_some()
+            || self.video_started.is_some()
             || (!self.preferences.reduced_motion
                 && self
                     .notice
@@ -889,6 +944,35 @@ impl State {
         Rect::new(64., 108.8, 1792., 1080. - 108.8)
     }
 
+    /// How visible the settings scroll bar is: shown after a scroll or a page change, then
+    /// fading out.
+    pub fn scroll_bar_alpha(&self) -> f32 {
+        let Some(shown) = self.scroll_shown else {
+            return 0.;
+        };
+        let elapsed = shown.elapsed().as_secs_f32();
+        let fade = SCROLL_BAR_SHOWN.as_secs_f32() - SCROLL_BAR_HOLD;
+        (1. - (elapsed - SCROLL_BAR_HOLD).max(0.) / fade).clamp(0., 1.)
+    }
+
+    /// The settings page's scroll range: its top, its visible height and how far it scrolls.
+    pub fn scroll_range(&self, controls: &[Control]) -> (f32, f32, f32) {
+        let backgrounds =
+            self.page == Page::Settings && self.section == 1 && self.subpage.is_none();
+        let bottom = self.scroll_bottom();
+        let max = controls
+            .iter()
+            .filter(|c| c.scrollable && (!backgrounds || matches!(c.target, Target::Background(_))))
+            .map(|c| c.rect.y + c.rect.h + self.scroll - bottom)
+            .fold(0., f32::max);
+        let top = if backgrounds {
+            self.backgrounds_viewport().y
+        } else {
+            120.8
+        };
+        (top, bottom - top, max.max(0.))
+    }
+
     fn scroll_bottom(&self) -> f32 {
         let viewport = self.content_viewport();
         viewport.y + viewport.h
@@ -991,9 +1075,11 @@ impl State {
             .rev()
             .find(|control| {
                 // Moving presentations are not pointer targets until they reach their layout.
-                if matches!(control.target, Target::App(_) | Target::DockApp(_))
-                    && ((self.page == Page::Apps && self.drawer_visibility < 1.)
-                        || (self.page == Page::Home && self.drawer_visibility > 0.))
+                if matches!(
+                    control.target,
+                    Target::App(_) | Target::DockApp(_) | Target::Input(_)
+                ) && ((self.page == Page::Apps && self.drawer_visibility < 1.)
+                    || (self.page == Page::Home && self.drawer_visibility > 0.))
                 {
                     return false;
                 }
@@ -1060,15 +1146,8 @@ impl State {
         if favorites {
             self.scroll_favorites((if x != 0 { x } else { -y }) as f32 * HOME_TILE_PITCH);
         } else {
-            let bottom = self.scroll_bottom();
-            let max = controls
-                .iter()
-                .filter(|c| {
-                    c.scrollable && (!backgrounds || matches!(c.target, Target::Background(_)))
-                })
-                .map(|c| c.rect.y + c.rect.h + self.scroll - bottom)
-                .fold(0., f32::max);
-            self.scroll = (self.scroll - y as f32 * 90.).clamp(0., max.max(0.));
+            let (_, _, max) = self.scroll_range(controls);
+            self.scroll = (self.scroll - y as f32 * 90.).clamp(0., max);
         }
         self.pointer = true;
         self.dirty = true;
@@ -1218,10 +1297,11 @@ impl State {
                 } else {
                     Target::SettingsMenu
                 }),
+            // The drawer grid starts with the connected inputs.
             Page::Apps => self
-                .apps()
-                .first()
-                .map(|app| Target::App(app.id.clone()))
+                .drawer_targets()
+                .into_iter()
+                .next()
                 .or_else(|| {
                     self.dock_apps()
                         .first()
@@ -1232,18 +1312,31 @@ impl State {
         }
     }
 
+    /// The header's first control: inputs are tiles now, so it is the clock and settings.
     pub fn first_input_target(&self) -> Target {
-        // On Home the inputs sit in the dock, not in the top row.
-        if self.page == Page::Home {
-            return Target::SettingsMenu;
-        }
+        Target::SettingsMenu
+    }
+
+    /// Connected inputs, the first tiles of the app drawer (also those kept off Home).
+    pub fn drawer_inputs(&self) -> Vec<&crate::model::Input> {
         self.inventory
             .inputs
             .iter()
-            .find(|input| self.preferences.input_visible(input))
-            .map_or(Target::SettingsMenu, |input| {
-                Target::Input(input.id.clone())
-            })
+            .filter(|input| self.preferences.input_visible(input))
+            .collect()
+    }
+
+    /// The app drawer's grid in order: connected inputs, then the apps.
+    pub fn drawer_targets(&self) -> Vec<Target> {
+        self.drawer_inputs()
+            .into_iter()
+            .map(|input| Target::Input(input.id.clone()))
+            .chain(
+                self.drawer_apps()
+                    .into_iter()
+                    .map(|app| Target::App(app.id.clone())),
+            )
+            .collect()
     }
 
     pub fn focus(&mut self, target: Target, controls: &[Control]) {
@@ -1422,10 +1515,32 @@ impl State {
         }
     }
 
-    /// A NAS video started playing on the TV's video plane: show it instead of a picture.
+    /// A NAS video is starting: the picture stays until it plays.
+    pub fn video_starting(&mut self, name: String) {
+        self.nas_error = None;
+        self.video_status = Some(VideoStatus::Starting(name));
+        self.dirty = true;
+    }
+
+    /// Whether this video is the one starting (a later picture or video replaces it).
+    pub fn video_awaited(&self, name: &str) -> bool {
+        matches!(&self.video_status, Some(VideoStatus::Starting(starting)) if starting == name)
+    }
+
+    /// The video did not start: the picture stays and the line says why.
+    pub fn video_failed(&mut self, name: String, error: String) {
+        self.nas_busy = false;
+        self.wallpaper_pending = None;
+        self.video_status = Some(VideoStatus::Failed(name, error));
+        self.dirty = true;
+    }
+
+    /// A NAS video started playing on the TV's video plane: the picture fades out above it.
     pub fn video_ready(&mut self, name: String) {
         self.nas_busy = false;
         self.previous_background = None;
+        self.video_started = (!self.preferences.reduced_motion).then(Instant::now);
+        self.video_status = Some(VideoStatus::Playing(name.clone()));
         self.video = Some(name.clone());
         if let Some((started, source, _)) = self.wallpaper_pending.take() {
             self.wallpaper_pending = Some((started, source, name));
@@ -1437,6 +1552,10 @@ impl State {
     pub fn nas_ready(&mut self, item: crate::wallpapers::Wallpaper, name: String) {
         self.nas_busy = false;
         self.video = None;
+        self.video_started = None;
+        if matches!(self.video_status, Some(VideoStatus::Starting(_))) {
+            self.video_status = None;
+        }
         let id = item.id.clone();
         self.nas_wallpapers
             .retain(|known| known.directory.exists() && known.id != id);
@@ -1929,7 +2048,11 @@ impl State {
                     .map(|input| Target::Input(input.id.clone()))
                     .collect()
             } else {
-                vec![Target::LumaSettings, Target::TvSettings]
+                vec![
+                    Target::LumaSettings,
+                    Target::TvSettings,
+                    Target::NextBackground,
+                ]
             };
             if let Some(index) = targets.iter().position(|target| *target == self.focus) {
                 let next = match direction {
@@ -1988,10 +2111,12 @@ impl State {
                                 Target::SettingsMenu
                             }
                         }
-                        Direction::Down => self
-                            .apps()
-                            .get(index.min(self.apps().len().saturating_sub(1)))
-                            .map_or_else(|| self.focus.clone(), |app| Target::App(app.id.clone())),
+                        Direction::Down => {
+                            let grid = self.drawer_targets();
+                            grid.get(index.min(grid.len().saturating_sub(1)))
+                                .cloned()
+                                .unwrap_or_else(|| self.focus.clone())
+                        }
                         Direction::Left => {
                             Target::DockApp(apps[(index + apps.len() - 1) % apps.len()].id.clone())
                         }
@@ -2006,24 +2131,9 @@ impl State {
                     return vec![];
                 }
             }
-            // On Home, inputs are dock tiles (handled below), not header pills.
-            let dock_input = self.page == Page::Home && matches!(self.focus, Target::Input(_));
-            if !dock_input
-                && matches!(
-                    self.focus,
-                    Target::Input(_) | Target::InputsMenu | Target::SettingsMenu
-                )
-            {
-                let mut targets: Vec<_> = self
-                    .inventory
-                    .inputs
-                    .iter()
-                    .filter(|input| {
-                        self.page != Page::Home && self.preferences.input_visible(input)
-                    })
-                    .map(|input| Target::Input(input.id.clone()))
-                    .collect();
-                targets.push(Target::SettingsMenu);
+            // The header holds only the clock: inputs are tiles in the dock and the drawer.
+            if matches!(self.focus, Target::InputsMenu | Target::SettingsMenu) {
+                let targets = [Target::SettingsMenu];
                 let index = targets
                     .iter()
                     .position(|target| *target == self.focus)
@@ -2491,20 +2601,19 @@ impl State {
                 return vec![];
             }
             if self.page == Page::Apps
-                && let Target::App(id) = &self.focus
+                && !self.managing_apps()
+                && matches!(self.focus, Target::App(_) | Target::Input(_))
             {
-                let apps = self.apps();
-                if let Some(index) = apps.iter().position(|app| &app.id == id) {
+                let apps = self.drawer_targets();
+                if let Some(index) = apps.iter().position(|target| *target == self.focus) {
                     // A preceding row may be above the visible scroll region.
                     // Its grid index still defines the route; reveal_focus then
                     // scrolls it into view, without letting the fixed nav steal Up.
                     let next = match direction {
-                        Direction::Left => Some(Target::App(
-                            apps[(index + apps.len() - 1) % apps.len()].id.clone(),
-                        )),
-                        Direction::Right => {
-                            Some(Target::App(apps[(index + 1) % apps.len()].id.clone()))
+                        Direction::Left => {
+                            Some(apps[(index + apps.len() - 1) % apps.len()].clone())
                         }
+                        Direction::Right => Some(apps[(index + 1) % apps.len()].clone()),
                         Direction::Up if index < APPS_COLUMNS => {
                             let target = self
                                 .dock_apps()
@@ -2522,13 +2631,11 @@ impl State {
                             self.open(0);
                             Some(target)
                         }
-                        Direction::Up => Some(Target::App(apps[index - APPS_COLUMNS].id.clone())),
+                        Direction::Up => Some(apps[index - APPS_COLUMNS].clone()),
                         Direction::Down
                             if (index / APPS_COLUMNS + 1) * APPS_COLUMNS < apps.len() =>
                         {
-                            Some(Target::App(
-                                apps[(index + APPS_COLUMNS).min(apps.len() - 1)].id.clone(),
-                            ))
+                            Some(apps[(index + APPS_COLUMNS).min(apps.len() - 1)].clone())
                         }
                         _ => None,
                     };
@@ -3346,6 +3453,15 @@ impl State {
                 }
                 return vec![Effect::Launch("com.palm.app.settings".into())];
             }
+            Target::NextBackground => {
+                if matches!(self.overlay, Some(Overlay::Settings)) {
+                    self.back();
+                }
+                if self.nas_busy {
+                    return vec![];
+                }
+                return self.pick_wallpaper(unix_now());
+            }
             Target::App(_) if self.managing_apps() && !self.launching => self.options(),
             Target::App(id) | Target::DockApp(id) | Target::Input(id) if !self.launching => {
                 if matches!(self.overlay, Some(Overlay::Inputs)) {
@@ -3816,6 +3932,14 @@ impl State {
                     }
                     RESOLUTION_ROW => {
                         self.preferences.resolution_4k = !self.preferences.resolution_4k
+                    }
+                    NAS_POOL_ROW => {
+                        let sizes = NAS_POOL_SIZES;
+                        let index = sizes
+                            .iter()
+                            .position(|size| *size == self.preferences.nas_pool)
+                            .map_or(2, |index| (index + 1) % sizes.len());
+                        self.preferences.nas_pool = sizes[index];
                     }
                     14 => {
                         self.preferences.show_drawer_app_names =

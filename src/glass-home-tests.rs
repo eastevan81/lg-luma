@@ -946,7 +946,7 @@ fn control_center_uses_separate_floating_actions_and_preserves_navigation() {
     state.focus = Target::SettingsMenu;
     state.activate();
     let rendered = scene(&state);
-    assert_eq!(rendered.controls.len(), 2);
+    assert_eq!(rendered.controls.len(), 3);
     for control in &rendered.controls {
         assert_eq!(control.rect.x + control.rect.w, 1836.);
         assert!(rendered.draw.iter().any(|draw| matches!(draw,
@@ -1015,7 +1015,7 @@ fn corners_and_weather_setup_are_remote_accessible() {
     assert_eq!(state.focus, Target::SettingsMenu);
     state.activate();
     assert!(matches!(state.overlay, Some(Overlay::Settings)));
-    assert_eq!(controls(&state).len(), 2);
+    assert_eq!(controls(&state).len(), 3);
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::TvSettings);
     assert_eq!(
@@ -1024,178 +1024,6 @@ fn corners_and_weather_setup_are_remote_accessible() {
     );
     assert!(state.overlay.is_none());
     assert_eq!(state.focus, Target::SettingsMenu);
-}
-
-#[test]
-fn input_pills_respect_visibility_and_launch_without_a_dropdown() {
-    let mut state = ready();
-    // Home shows inputs in the dock; the header pills remain on the Apps page.
-    state.open(1);
-    let id = state.inventory.inputs[0].id.clone();
-    state.inventory.inputs[0].connected = Some(false);
-    assert!(
-        !controls(&state)
-            .iter()
-            .any(|control| control.target == Target::Input(id.clone()))
-    );
-    state
-        .preferences
-        .input_modes
-        .insert(id.clone(), InputMode::On);
-    state.reconcile_focus();
-    let rendered = scene(&state);
-    assert!(
-        rendered
-            .controls
-            .iter()
-            .any(|control| control.target == Target::Input(id.clone()))
-    );
-    assert!(!rendered.draw.iter().any(
-        |draw| matches!(draw, Draw::Shape(rect, radius, _, _) if rect.w == 8. && *radius == 4.)
-    ));
-    assert!(!rendered.draw.iter().any(|draw| matches!(draw, Draw::Text(label, ..) if label.contains("Connected") || label.contains("Disconnected") || label.contains("No signal"))));
-    state.focus = Target::Input(id.clone());
-    assert_eq!(state.activate(), vec![Effect::Launch(id.clone())]);
-    state
-        .preferences
-        .input_modes
-        .insert(id.clone(), InputMode::Off);
-    state.reconcile_focus();
-    assert_ne!(state.focus, Target::Input(id));
-    assert!(state.overlay.is_none());
-}
-
-#[test]
-fn input_pills_hug_short_labels_and_center_fitted_text() {
-    let mut state = ready();
-    // Home shows inputs in the dock; the header pills remain on the Apps page.
-    state.open(1);
-    let id = state.inventory.inputs[0].id.clone();
-    state
-        .preferences
-        .input_modes
-        .insert(id.clone(), InputMode::On);
-    let mut widths = Vec::new();
-    for title in [
-        "PS5",
-        "PlayStation 5",
-        "An unusually long input label for fitting",
-    ] {
-        state
-            .preferences
-            .input_names
-            .insert(id.clone(), title.into());
-        let rendered = scene(&state);
-        let pill = rendered
-            .controls
-            .iter()
-            .find(|control| control.target == Target::Input(id.clone()))
-            .unwrap()
-            .rect;
-        widths.push(pill.w);
-        let (label_rect, style) = rendered
-            .draw
-            .iter()
-            .find_map(|draw| match draw {
-                Draw::Text(_, rect, style, ..)
-                    if rect.x > pill.x && rect.x < pill.x + pill.w && rect.y < 100. =>
-                {
-                    Some((rect, style))
-                }
-                _ => None,
-            })
-            .unwrap();
-        assert!((label_rect.center().1 - pill.center().1).abs() < 0.001);
-        assert!((label_rect.h - style.size * style.line_height).abs() < 0.001);
-        assert!((pill.x + pill.w - label_rect.x - label_rect.w - 14.).abs() < 0.001);
-    }
-    assert!(
-        widths[0] < 148.,
-        "short labels must not inherit a minimum width"
-    );
-    assert!(widths[0] < widths[1]);
-    assert!(widths[2] <= 240.);
-}
-
-#[test]
-fn input_connection_dot_only_appears_on_hover_remote_focus_or_press() {
-    for (connected, signal) in [Some(true), Some(false), None]
-        .into_iter()
-        .flat_map(|connected| [Some(true), Some(false), None].map(|signal| (connected, signal)))
-    {
-        let mut state = ready();
-        // Home shows inputs in the dock; the header pills remain on the Apps page.
-        state.open(1);
-        let id = state.inventory.inputs[0].id.clone();
-        state.inventory.inputs[0].connected = connected;
-        state.inventory.inputs[0].signal = signal;
-        state
-            .preferences
-            .input_modes
-            .insert(id.clone(), InputMode::On);
-        let target = Target::Input(id);
-        let pill = controls(&state)
-            .into_iter()
-            .find(|control| control.target == target)
-            .unwrap()
-            .rect;
-        let dot_color = |state: &State| {
-            scene(state).draw.iter().find_map(|draw| match draw {
-                Draw::Shape(rect, radius, _, color)
-                    if rect.w == 8. && *radius == 4. && pill.contains(rect.x, rect.y) =>
-                {
-                    Some(*color)
-                }
-                _ => None,
-            })
-        };
-        assert!(dot_color(&state).is_none());
-        state.pointer = false;
-        state.focus = target.clone();
-        let selected = dot_color(&state).unwrap();
-        assert_eq!(
-            selected,
-            if connected == Some(true) && signal == Some(false) {
-                [245. / 255., 184. / 255., 75. / 255., 1.]
-            } else if connected == Some(true) {
-                [96. / 255., 230. / 255., 160. / 255., 1.]
-            } else {
-                [140. / 255., 148. / 255., 156. / 255., 1.]
-            }
-        );
-        state.pointer = true;
-        assert!(
-            dot_color(&state).is_none(),
-            "stale pointer focus must not keep the dot visible"
-        );
-        state.hover = Some(target.clone());
-        assert_eq!(dot_color(&state), Some(selected));
-        state.hover = None;
-        state.pressed = Some(target.clone());
-        assert_eq!(dot_color(&state), Some(selected));
-        state.pressed = None;
-        assert!(dot_color(&state).is_none());
-        let after = controls(&state)
-            .into_iter()
-            .find(|control| control.target == target)
-            .unwrap()
-            .rect;
-        assert_eq!(
-            (pill.x, pill.y, pill.w, pill.h),
-            (after.x, after.y, after.w, after.h)
-        );
-        state.overlay = Some(Overlay::Inputs);
-        let popup = scene(&state);
-        let row = popup
-            .controls
-            .iter()
-            .find(|control| control.target == target)
-            .unwrap()
-            .rect;
-        assert!(popup.draw.iter().any(|draw| matches!(draw,
-            Draw::Shape(rect, radius, _, color) if rect.w == 10. && *radius == 5.
-                && row.contains(rect.x, rect.y) && *color == selected)));
-    }
 }
 
 #[test]
@@ -1261,66 +1089,6 @@ fn clock_is_time_only_and_corner_actions_use_luma_and_settings_icons() {
             .unwrap();
         assert!(menu.draw.iter().any(|draw| matches!(draw,
             Draw::TintedImage(path, rect, ..) if path.ends_with(icon) && action.rect.contains(rect.x, rect.y))));
-    }
-}
-
-#[test]
-fn input_status_slot_animates_width_in_and_out_without_refitting_the_label() {
-    for reduced_motion in [false, true] {
-        let mut state = ready();
-        // Home shows inputs in the dock; the header pills remain on the Apps page.
-        state.open(1);
-        state.preferences.reduced_motion = reduced_motion;
-        let id = state.inventory.inputs[0].id.clone();
-        let target = Target::Input(id.clone());
-        let geometry = |state: &State| {
-            let rendered = scene(state);
-            let pill = rendered
-                .controls
-                .iter()
-                .find(|control| control.target == target)
-                .unwrap()
-                .rect;
-            let label = rendered
-                .draw
-                .iter()
-                .find_map(|draw| match draw {
-                    Draw::Text(label, rect, style, ..)
-                        if rect.x > pill.x && rect.x < pill.x + pill.w && rect.y < 100. =>
-                    {
-                        Some((label.clone(), rect.x, rect.w, style.size))
-                    }
-                    _ => None,
-                })
-                .unwrap();
-            (pill, label)
-        };
-        state.animate_input_status(0.);
-        let (collapsed, label) = geometry(&state);
-        state.pointer = false;
-        state.focus = target.clone();
-        state.animate_input_status(0.04);
-        let (growing, fitted) = geometry(&state);
-        assert_eq!(label, fitted);
-        assert!(growing.w > collapsed.w);
-        if !reduced_motion {
-            assert!(growing.w < collapsed.w + 18.);
-        }
-        state.animate_input_status(0.16);
-        let (expanded, fitted) = geometry(&state);
-        assert_eq!(label, fitted);
-        assert!((expanded.w - collapsed.w - 18.).abs() < 0.001);
-        state.focus = Target::SettingsMenu;
-        state.animate_input_status(0.08);
-        let (shrinking, _) = geometry(&state);
-        if !reduced_motion {
-            assert!(shrinking.w > collapsed.w && shrinking.w < expanded.w);
-        }
-        state.animate_input_status(0.16);
-        let (restored, fitted) = geometry(&state);
-        assert_eq!(restored.w, collapsed.w);
-        assert_eq!(label, fitted);
-        assert_eq!(state.input_status_progress(&id), 0.);
     }
 }
 
