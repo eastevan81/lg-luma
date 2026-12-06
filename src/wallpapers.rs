@@ -590,7 +590,8 @@ fn store(directory: &Path, bytes: &[u8], valid: impl Fn() -> bool) -> Result<Wal
 
 /// A picture from the NAS, prepared like an upload into the NAS cache directory, which keeps
 /// only the newest few.
-pub fn prepare_remote(directory: &Path, bytes: &[u8]) -> Result<Wallpaper, String> {
+/// A JPEG, PNG or WebP picture from outside, upright, within memory limits.
+fn decode_remote(bytes: &[u8]) -> Result<image::DynamicImage, String> {
     let format = image::guess_format(bytes).map_err(|_| "Not a JPEG, PNG or WebP picture")?;
     if !matches!(
         format,
@@ -609,6 +610,28 @@ pub fn prepare_remote(directory: &Path, bytes: &[u8]) -> Result<Wallpaper, Strin
     let orientation = decoder.orientation().map_err(|e| e.to_string())?;
     let mut image = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     image.apply_orientation(orientation);
+    Ok(image)
+}
+
+/// A small 16:9 preview (JPEG) of a NAS picture for the folder browser.
+pub fn remote_thumbnail(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let image = decode_remote(bytes)?;
+    let (w, h) = (image.width().max(1), image.height().max(1));
+    let (cw, ch) = if u64::from(w) * 9 > u64::from(h) * 16 {
+        ((u64::from(h) * 16 / 9) as u32, h)
+    } else {
+        (w, (u64::from(w) * 9 / 16) as u32)
+    };
+    let cropped = image.crop_imm((w - cw) / 2, (h - ch) / 2, cw.max(1), ch.max(1));
+    drop(image);
+    jpeg(
+        &flatten(&cropped.resize_exact(480, 270, image::imageops::FilterType::Triangle)),
+        82,
+    )
+}
+
+pub fn prepare_remote(directory: &Path, bytes: &[u8]) -> Result<Wallpaper, String> {
+    let image = decode_remote(bytes)?;
     let full = cover(&image);
     drop(image);
     if let Some(parent) = directory.parent()

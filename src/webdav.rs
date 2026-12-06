@@ -1,13 +1,17 @@
 //! Background pictures from a WebDAV folder, e.g. on a Synology NAS (WebDAV Server package,
-//! http on port 5005). The worker lists the folder (PROPFIND, depth 1), downloads one random
-//! picture, prepares it like an upload into the NAS cache and reports how long that took.
+//! http on port 5005). The worker scans the folder and its subfolders (PROPFIND, depth 1 per
+//! folder), downloads one random picture of the chosen ones, prepares it like an upload into
+//! the NAS cache and reports how long that took. A second worker makes small previews for the
+//! folder browser in Settings › Backgrounds › NAS pictures.
 //! Credentials stay on the TV; nothing here runs on the SDL thread.
+
 use crate::model::WebDavSettings;
 use crate::wallpapers::Wallpaper;
 use std::{
+    collections::{BTreeSet, VecDeque},
     io::Read,
     path::{Path, PathBuf},
-    sync::mpsc,
+    sync::{Arc, Condvar, Mutex, mpsc},
     thread,
     time::{Duration, Instant},
 };
@@ -16,52 +20,179 @@ const MAX_LISTING: u64 = 4 * 1024 * 1024;
 const MAX_PICTURE: u64 = 40 * 1024 * 1024;
 const LISTING_TTL: Duration = Duration::from_secs(10 * 60);
 const MAX_FILES: usize = 5000;
+const MAX_FOLDERS: usize = 400;
+const MAX_DEPTH: usize = 6;
+/// The whole scan, for the TV and for the phone page's connection test.
+pub const SCAN_TIME: Duration = Duration::from_secs(40);
+pub const TEST_TIME: Duration = Duration::from_secs(12);
+/// Previews asked for at once; the browser asks again as focus moves.
+const MAX_WANTED: usize = 120;
+
+/// What a NAS folder holds. Paths are decoded, relative to the folder address, use `/`, and
+/// folders end with `/`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Catalog {
+    pub folders: Vec<String>,
+    pub pictures: Vec<String>,
+    /// The scan stopped at a limit (time, folders, files or an unreadable subfolder).
+    pub partial: bool,
+    /// Pictures that already have a preview in the cache.
+    pub previews: Vec<String>,
+}
+
+impl Catalog {
+    /// Folders and pictures directly inside `folder` ("" is the start folder).
+    pub fn children(&self, folder: &str) -> (Vec<&str>, Vec<&str>) {
+        let direct = |path: &&String| {
+            path.strip_prefix(folder).is_some_and(|rest| {
+                let rest = rest.trim_end_matches('/');
+                !rest.is_empty() && !rest.contains('/')
+            })
+        };
+        (
+            self.folders
+                .iter()
+                .filter(direct)
+                .map(String::as_str)
+                .collect(),
+            self.pictures
+                .iter()
+                .filter(direct)
+                .map(String::as_str)
+                .collect(),
+        )
+    }
+
+    /// The pictures rotation may use: all of them when nothing is chosen.
+    pub fn chosen(&self, selection: &[String]) -> Vec<&str> {
+        self.pictures
+            .iter()
+            .filter(|path| selection.is_empty() || included(path, selection))
+            .map(String::as_str)
+            .collect()
+    }
+}
+
+/// Whether `path` is chosen itself or lies in a chosen folder.
+pub fn included(path: &str, selection: &[String]) -> bool {
+    selection
+        .iter()
+        .any(|chosen| chosen == path || (chosen.ends_with('/') && path.starts_with(chosen)))
+}
+
+/// The last part of a path, for display.
+pub fn name(path: &str) -> &str {
+    let path = path.trim_end_matches('/');
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+/// The folder a path is in ("" for the start folder).
+pub fn parent(path: &str) -> &str {
+    let trimmed = path.trim_end_matches('/');
+    trimmed.rfind('/').map_or("", |index| &path[..=index])
+}
 
 pub enum Command {
-    /// Download one random picture, not `exclude` (the current one) when there is a choice.
+    /// Download one random chosen picture, not `exclude` (the current one) when there is a
+    /// choice.
     Pick {
         settings: WebDavSettings,
+        selection: Vec<String>,
         exclude: String,
     },
-    /// List the folder again and report how many pictures it has.
+    /// Scan the folder again and report what it holds.
     Check(WebDavSettings),
 }
 
 pub enum Event {
     Ready {
         wallpaper: Wallpaper,
-        /// File name on the NAS, for Settings.
+        /// Path of the picture on the NAS, for Settings.
         name: String,
     },
-    Listed(Result<usize, String>),
+    Listed(Result<Catalog, String>),
     Failed(String),
+    /// A preview for this picture is now in the cache.
+    Preview(String),
+}
+
+#[derive(Default)]
+struct Wanted {
+    settings: WebDavSettings,
+    paths: Vec<String>,
+    stop: bool,
 }
 
 pub struct Service {
     sender: mpsc::Sender<Command>,
     pub receiver: mpsc::Receiver<Event>,
     pub busy: bool,
+    cache: PathBuf,
+    wanted: Arc<(Mutex<Wanted>, Condvar)>,
+    asked: Vec<String>,
 }
 
 impl Service {
     pub fn new(cache: PathBuf) -> Result<Self, String> {
         let (sender, commands) = mpsc::channel();
         let (events, receiver) = mpsc::channel();
+        let worker_cache = cache.clone();
+        let preview_events = events.clone();
         thread::Builder::new()
             .name("luma-webdav".into())
-            .spawn(move || worker(&cache, &commands, &events))
+            .spawn(move || worker(&worker_cache, &commands, &events))
             .map_err(|e| format!("Could not start NAS worker: {e}"))?;
+        let wanted = Arc::new((Mutex::new(Wanted::default()), Condvar::new()));
+        let preview_wanted = wanted.clone();
+        let preview_cache = cache.clone();
+        thread::Builder::new()
+            .name("luma-webdav-previews".into())
+            .spawn(move || previews(&preview_cache, &preview_wanted, &preview_events))
+            .map_err(|e| format!("Could not start NAS preview worker: {e}"))?;
         Ok(Self {
             sender,
             receiver,
             busy: false,
+            cache,
+            wanted,
+            asked: vec![],
         })
     }
+
     pub fn send(&mut self, command: Command) {
         if matches!(command, Command::Pick { .. }) {
             self.busy = true;
         }
         let _ = self.sender.send(command);
+    }
+
+    /// Previews to make, most important first. Repeating the same list costs nothing.
+    pub fn want(&mut self, settings: &WebDavSettings, mut paths: Vec<String>) {
+        paths.truncate(MAX_WANTED);
+        if paths == self.asked {
+            return;
+        }
+        self.asked = paths.clone();
+        let (lock, wake) = &*self.wanted;
+        let mut wanted = lock.lock().unwrap();
+        wanted.settings = settings.clone();
+        wanted.paths = paths;
+        wake.notify_all();
+    }
+
+    /// Where the preview of a picture is cached.
+    pub fn preview_path(&self, settings: &WebDavSettings, path: &str) -> String {
+        preview_file(&self.cache, settings, path)
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        let (lock, wake) = &*self.wanted;
+        lock.lock().unwrap().stop = true;
+        wake.notify_all();
     }
 }
 
@@ -84,7 +215,23 @@ pub fn cached(cache: &Path) -> Vec<Wallpaper> {
     items.into_iter().map(|(_, item)| item).collect()
 }
 
-fn agent() -> ureq::Agent {
+fn preview_file(cache: &Path, settings: &WebDavSettings, path: &str) -> PathBuf {
+    // FNV-1a: stable across versions, file-name safe.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in settings
+        .url
+        .trim_end_matches('/')
+        .bytes()
+        .chain([b'\n'])
+        .chain(path.bytes())
+    {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    cache.join("previews").join(format!("{hash:016x}.jpg"))
+}
+
+pub fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(60)))
         .timeout_connect(Some(Duration::from_secs(8)))
@@ -137,11 +284,24 @@ fn origin(url: &str) -> Option<&str> {
     Some(&url[..end])
 }
 
+/// The path of a URL or of an absolute path, still encoded.
+fn path_of(href: &str) -> &str {
+    match origin(href) {
+        Some(origin) => &href[origin.len()..],
+        None => href,
+    }
+}
+
 pub fn valid_url(url: &str) -> bool {
     origin(url).is_some_and(|origin| {
         let host = origin.split("://").nth(1).unwrap_or("");
         !host.is_empty() && !host.contains(['@', ' ', '?', '#'])
-    }) && !url.contains([' ', '\n', '\r'])
+    }) && !url.contains(['\n', '\r', '\t'])
+}
+
+/// A folder address as typed: spaces become `%20`, everything else stays as entered.
+pub fn normalized_url(url: &str) -> String {
+    url.trim().replace(' ', "%20")
 }
 
 fn percent_decode(text: &str) -> String {
@@ -151,6 +311,8 @@ fn percent_decode(text: &str) -> String {
     while i < bytes.len() {
         if bytes[i] == b'%'
             && i + 2 < bytes.len()
+            && bytes[i + 1].is_ascii_hexdigit()
+            && bytes[i + 2].is_ascii_hexdigit()
             && let Ok(value) = u8::from_str_radix(&text[i + 1..i + 3], 16)
         {
             out.push(value);
@@ -161,6 +323,19 @@ fn percent_decode(text: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Encodes a decoded relative path for a request, keeping the `/` separators.
+fn percent_encode(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 fn unescape_xml(text: &str) -> String {
@@ -197,43 +372,43 @@ pub fn hrefs(xml: &str) -> Vec<String> {
     found
 }
 
-fn is_picture(href: &str) -> bool {
-    let lower = href.to_ascii_lowercase();
+/// Each response of a multistatus reply: its href and whether it is a folder.
+fn entries(xml: &str) -> Vec<(String, bool)> {
+    xml.split("response>")
+        .filter_map(|block| {
+            let href = hrefs(block).into_iter().next()?;
+            let folder = block.contains("collection") || href.ends_with('/');
+            Some((href, folder))
+        })
+        .collect()
+}
+
+pub fn is_picture(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
     [".jpg", ".jpeg", ".png", ".webp"]
         .iter()
         .any(|ext| lower.ends_with(ext))
 }
 
-/// Absolute URLs of the pictures in a listing.
-pub fn pictures(base: &str, xml: &str) -> Vec<String> {
-    let Some(origin) = origin(base) else {
-        return vec![];
-    };
-    hrefs(xml)
-        .into_iter()
-        .filter(|href| is_picture(href))
-        .filter(|href| {
-            !percent_decode(href)
-                .split('/')
-                .any(|part| part.starts_with('.') || part == "@eaDir" || part == "#recycle")
-        })
-        .map(|href| {
-            if href.starts_with("http://") || href.starts_with("https://") {
-                href
-            } else if href.starts_with('/') {
-                format!("{origin}{href}")
-            } else {
-                format!("{}/{href}", base.trim_end_matches('/'))
-            }
-        })
-        .collect()
+fn hidden(path: &str) -> bool {
+    path.split('/').any(|part| {
+        part.starts_with('.') || part == "@eaDir" || part == "#recycle" || part == "#snapshot"
+    })
 }
 
-fn list(agent: &ureq::Agent, settings: &WebDavSettings) -> Result<Vec<String>, String> {
-    let url = format!("{}/", settings.url.trim_end_matches('/'));
+/// The URL of a folder or picture below the folder address.
+pub fn url_of(settings: &WebDavSettings, path: &str) -> String {
+    format!(
+        "{}/{}",
+        settings.url.trim().trim_end_matches('/'),
+        percent_encode(path)
+    )
+}
+
+fn propfind(agent: &ureq::Agent, settings: &WebDavSettings, url: &str) -> Result<String, String> {
     let mut request = ureq::http::Request::builder()
         .method("PROPFIND")
-        .uri(&url)
+        .uri(url)
         .header("Depth", "1")
         .header("Content-Type", "application/xml; charset=utf-8")
         .header("User-Agent", "LumaNative");
@@ -255,6 +430,12 @@ fn list(agent: &ureq::Agent, settings: &WebDavSettings) -> Result<Vec<String>, S
                     .into(),
             );
         }
+        405 => {
+            return Err(
+                "This address does not accept WebDAV. Use the WebDAV port (http://…:5005/…)."
+                    .into(),
+            );
+        }
         code => return Err(format!("The NAS answered with HTTP {code}.")),
     }
     let mut xml = String::new();
@@ -264,7 +445,90 @@ fn list(agent: &ureq::Agent, settings: &WebDavSettings) -> Result<Vec<String>, S
         .take(MAX_LISTING)
         .read_to_string(&mut xml)
         .map_err(|e| e.to_string())?;
-    Ok(pictures(&settings.url, &xml))
+    if !xml.contains("multistatus") {
+        return Err(
+            "This address answered with a web page, not a WebDAV folder. Use the WebDAV port (http://…:5005/…)."
+                .into(),
+        );
+    }
+    Ok(xml)
+}
+
+/// Lists the folder and its subfolders, breadth first, within the limits and `time`.
+pub fn scan(
+    agent: &ureq::Agent,
+    settings: &WebDavSettings,
+    time: Duration,
+) -> Result<Catalog, String> {
+    let deadline = Instant::now() + time;
+    let base = format!("{}/", settings.url.trim().trim_end_matches('/'));
+    let base_path = percent_decode(path_of(&base));
+    let mut catalog = Catalog::default();
+    let mut folders = BTreeSet::new();
+    let mut pictures = BTreeSet::new();
+    let mut queue = VecDeque::from([(String::new(), 0)]);
+    let mut visited = 0;
+    while let Some((folder, depth)) = queue.pop_front() {
+        if visited >= MAX_FOLDERS || (visited > 0 && Instant::now() >= deadline) {
+            catalog.partial = true;
+            break;
+        }
+        visited += 1;
+        let xml = match propfind(agent, settings, &url_of(settings, &folder)) {
+            Ok(xml) => xml,
+            Err(error) if folder.is_empty() => return Err(error),
+            Err(_) => {
+                catalog.partial = true;
+                continue;
+            }
+        };
+        for (href, is_folder) in entries(&xml) {
+            let path = percent_decode(path_of(&href));
+            let Some(relative) = path.strip_prefix(&base_path) else {
+                continue;
+            };
+            let relative = relative.trim_start_matches('/');
+            if relative.trim_end_matches('/') == folder.trim_end_matches('/') || hidden(relative) {
+                continue;
+            }
+            if is_folder {
+                let relative = format!("{}/", relative.trim_end_matches('/'));
+                if folders.insert(relative.clone()) {
+                    if depth + 1 < MAX_DEPTH {
+                        queue.push_back((relative, depth + 1));
+                    } else {
+                        catalog.partial = true;
+                    }
+                }
+            } else if is_picture(relative) {
+                if pictures.len() >= MAX_FILES {
+                    catalog.partial = true;
+                } else {
+                    pictures.insert(relative.to_owned());
+                }
+            }
+        }
+    }
+    catalog.folders = folders.into_iter().collect();
+    catalog.pictures = pictures.into_iter().collect();
+    Ok(catalog)
+}
+
+/// A one-line result for the phone page.
+pub fn summary(catalog: &Catalog) -> String {
+    let more = if catalog.partial { "+" } else { "" };
+    if catalog.pictures.is_empty() {
+        format!(
+            "Connected, but no JPEG, PNG or WebP pictures were found ({}{more} folders).",
+            catalog.folders.len()
+        )
+    } else {
+        format!(
+            "Connected · {}{more} pictures in {} folders.",
+            catalog.pictures.len(),
+            catalog.folders.len() + 1
+        )
+    }
 }
 
 fn connection_error(error: &str) -> String {
@@ -314,16 +578,30 @@ fn random_index(count: usize) -> usize {
     (u64::from_le_bytes(bytes) % count.max(1) as u64) as usize
 }
 
+fn with_previews(cache: &Path, settings: &WebDavSettings, mut catalog: Catalog) -> Catalog {
+    catalog.previews = catalog
+        .pictures
+        .iter()
+        .filter(|path| preview_file(cache, settings, path).is_file())
+        .cloned()
+        .collect();
+    catalog
+}
+
 fn worker(cache: &Path, commands: &mpsc::Receiver<Command>, events: &mpsc::Sender<Event>) {
     let agent = agent();
-    let mut listing: Option<(String, Instant, Vec<String>)> = None;
+    let mut listing: Option<(String, Instant, Catalog)> = None;
     let mut last = String::new();
     while let Ok(command) = commands.recv() {
-        let (settings, pick, exclude) = match command {
-            Command::Pick { settings, exclude } => (settings, true, exclude),
+        let (settings, pick, selection, exclude) = match command {
+            Command::Pick {
+                settings,
+                selection,
+                exclude,
+            } => (settings, true, selection, exclude),
             Command::Check(settings) => {
                 listing = None;
-                (settings, false, String::new())
+                (settings, false, vec![], String::new())
             }
         };
         if !settings.configured() || !valid_url(&settings.url) {
@@ -340,8 +618,14 @@ fn worker(cache: &Path, commands: &mpsc::Receiver<Command>, events: &mpsc::Sende
             .as_ref()
             .is_some_and(|(k, at, _)| *k == key && at.elapsed() < LISTING_TTL);
         if !fresh {
-            match list(&agent, &settings) {
-                Ok(files) => listing = Some((key, Instant::now(), files)),
+            match scan(&agent, &settings, SCAN_TIME) {
+                Ok(catalog) => {
+                    let catalog = with_previews(cache, &settings, catalog);
+                    if pick {
+                        let _ = events.send(Event::Listed(Ok(catalog.clone())));
+                    }
+                    listing = Some((key, Instant::now(), catalog));
+                }
                 Err(error) => {
                     let _ = events.send(if pick {
                         Event::Failed(error)
@@ -352,33 +636,38 @@ fn worker(cache: &Path, commands: &mpsc::Receiver<Command>, events: &mpsc::Sende
                 }
             }
         }
-        let files = &listing.as_ref().unwrap().2;
+        let catalog = &listing.as_ref().unwrap().2;
         if !pick {
-            let _ = events.send(Event::Listed(Ok(files.len())));
+            let _ = events.send(Event::Listed(Ok(catalog.clone())));
             continue;
         }
+        let files = catalog.chosen(&selection);
         if files.is_empty() {
-            let _ = events.send(Event::Failed(
-                "The NAS folder has no JPEG, PNG or WebP pictures.".into(),
-            ));
+            let _ = events.send(Event::Failed(if catalog.pictures.is_empty() {
+                "The NAS folder has no JPEG, PNG or WebP pictures.".into()
+            } else {
+                "None of the chosen NAS pictures were found.".into()
+            }));
             continue;
         }
         let mut index = random_index(files.len());
-        if files.len() > 1 && (files[index] == last || files[index].ends_with(&exclude)) {
+        if files.len() > 1 && (files[index] == last || files[index] == exclude) {
             index = (index + 1) % files.len();
         }
-        let url = files[index].clone();
-        let result = download(&agent, &settings, &url)
+        let path = files[index].to_owned();
+        let result = download(&agent, &settings, &url_of(&settings, &path))
             .and_then(|bytes| crate::wallpapers::prepare_remote(cache, &bytes));
         match result {
             Ok(wallpaper) => {
-                last = url.clone();
-                let name = percent_decode(url.rsplit('/').next().unwrap_or(&url));
                 eprintln!(
-                    "Luma NAS: {name} ready in {} ms",
+                    "Luma NAS: {path} ready in {} ms",
                     started.elapsed().as_millis()
                 );
-                let _ = events.send(Event::Ready { wallpaper, name });
+                last = path.clone();
+                let _ = events.send(Event::Ready {
+                    wallpaper,
+                    name: path,
+                });
             }
             Err(error) => {
                 let _ = events.send(Event::Failed(error));
@@ -387,32 +676,124 @@ fn worker(cache: &Path, commands: &mpsc::Receiver<Command>, events: &mpsc::Sende
     }
 }
 
+fn previews(cache: &Path, wanted: &(Mutex<Wanted>, Condvar), events: &mpsc::Sender<Event>) {
+    let agent = agent();
+    let (lock, wake) = wanted;
+    loop {
+        let (settings, path) = {
+            let mut state = lock.lock().unwrap();
+            while !state.stop && state.paths.is_empty() {
+                state = wake.wait(state).unwrap();
+            }
+            if state.stop {
+                return;
+            }
+            let path = state.paths.remove(0);
+            (state.settings.clone(), path)
+        };
+        let file = preview_file(cache, &settings, &path);
+        if file.is_file() {
+            continue;
+        }
+        let result = download(&agent, &settings, &url_of(&settings, &path))
+            .and_then(|bytes| crate::wallpapers::remote_thumbnail(&bytes))
+            .and_then(|jpeg| {
+                let directory = file.parent().unwrap();
+                std::fs::create_dir_all(directory).map_err(|e| e.to_string())?;
+                let staged = file.with_extension("part");
+                std::fs::write(&staged, jpeg).map_err(|e| e.to_string())?;
+                std::fs::rename(&staged, &file).map_err(|e| e.to_string())
+            });
+        match result {
+            Ok(()) => {
+                if events.send(Event::Preview(path)).is_err() {
+                    return;
+                }
+            }
+            Err(error) => eprintln!("Luma NAS preview of {path}: {error}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LISTING: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<D:multistatus xmlns:D="DAV:">
+<D:response xmlns:lp1="DAV:"><D:href>/home/</D:href><D:propstat><D:prop><lp1:resourcetype><D:collection/></lp1:resourcetype><D:getcontenttype>httpd/unix-directory</D:getcontenttype></D:prop></D:propstat></D:response>
+<D:response xmlns:lp1="DAV:"><D:href>/home/LG-TV/</D:href><D:propstat><D:prop><lp1:resourcetype><D:collection/></lp1:resourcetype></D:prop></D:propstat></D:response>
+<D:response xmlns:lp1="DAV:"><D:href>/home/Cyberpunk2077%202025-11-23%2020-56-42_282.png</D:href><D:propstat><D:prop><lp1:resourcetype/><D:getcontenttype>image/png</D:getcontenttype></D:prop></D:propstat></D:response>
+<D:response><D:href>/home/notes.txt</D:href></D:response>
+<D:response><D:href>/home/@eaDir/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response>
+</D:multistatus>"#;
+
     #[test]
-    fn listing_is_parsed_for_pictures_only() {
-        let xml = r#"<?xml version="1.0"?><D:multistatus xmlns:D="DAV:">
-<D:response><D:href>/photo/TV/</D:href></D:response>
-<D:response><D:href>/photo/TV/Beach%20Day.JPG</D:href></D:response>
-<D:response><D:href>/photo/TV/notes.txt</D:href></D:response>
-<D:response><D:href>/photo/TV/@eaDir/thumb.jpg</D:href></D:response>
-<D:response><D:href>/photo/TV/b.webp</D:href></D:response></D:multistatus>"#;
+    fn synology_listing_has_folders_and_pictures() {
+        let found = entries(LISTING);
         assert_eq!(
-            pictures("http://192.168.1.20:5005/photo/TV", xml),
+            found,
             vec![
-                "http://192.168.1.20:5005/photo/TV/Beach%20Day.JPG",
-                "http://192.168.1.20:5005/photo/TV/b.webp"
+                ("/home/".to_owned(), true),
+                ("/home/LG-TV/".to_owned(), true),
+                (
+                    "/home/Cyberpunk2077%202025-11-23%2020-56-42_282.png".to_owned(),
+                    false
+                ),
+                ("/home/notes.txt".to_owned(), false),
+                ("/home/@eaDir/".to_owned(), true),
             ]
         );
-        let plain = "<multistatus><response><href>/a/x.png</href></response></multistatus>";
+        let plain =
+            "<multistatus><response><href>http://nas:5005/a/x.png</href></response></multistatus>";
         assert_eq!(
-            pictures("https://nas:5006/a", plain),
-            vec!["https://nas:5006/a/x.png"]
+            entries(plain),
+            vec![("http://nas:5005/a/x.png".into(), false)]
         );
     }
-    /// A loopback stand-in for the Synology WebDAV server.
-    fn mock_nas(picture: Vec<u8>) -> String {
+
+    #[test]
+    fn paths_names_and_selection() {
+        let settings = WebDavSettings {
+            url: "http://192.168.1.101:5005/home/".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            url_of(&settings, "LG-TV/Pictures/a b.png"),
+            "http://192.168.1.101:5005/home/LG-TV/Pictures/a%20b.png"
+        );
+        assert_eq!(url_of(&settings, ""), "http://192.168.1.101:5005/home/");
+        assert_eq!(name("LG-TV/Pictures/"), "Pictures");
+        assert_eq!(name("a.png"), "a.png");
+        assert_eq!(parent("LG-TV/Pictures/"), "LG-TV/");
+        assert_eq!(parent("LG-TV/a.png"), "LG-TV/");
+        assert_eq!(parent("a.png"), "");
+        let catalog = Catalog {
+            folders: vec!["A/".into(), "A/B/".into(), "C/".into()],
+            pictures: vec!["x.png".into(), "A/y.jpg".into(), "A/B/z.webp".into()],
+            ..Default::default()
+        };
+        assert_eq!(catalog.children(""), (vec!["A/", "C/"], vec!["x.png"]));
+        assert_eq!(catalog.children("A/"), (vec!["A/B/"], vec!["A/y.jpg"]));
+        assert_eq!(catalog.chosen(&[]).len(), 3);
+        assert_eq!(
+            catalog.chosen(&["A/".into()]),
+            vec!["A/y.jpg", "A/B/z.webp"]
+        );
+        assert_eq!(
+            catalog.chosen(&["A/B/".into(), "x.png".into()]),
+            vec!["x.png", "A/B/z.webp"]
+        );
+        assert!(!included("AB/q.png", &["A/".into()]));
+        assert_eq!(
+            normalized_url(" http://nas:5005/photo/TV Bilder "),
+            "http://nas:5005/photo/TV%20Bilder"
+        );
+    }
+
+    /// A loopback stand-in for the Synology WebDAV server: /home/ with a picture and a
+    /// subfolder holding another picture.
+    fn mock_nas(picture: Vec<u8>, web_page: bool) -> String {
         use std::io::{BufRead, BufReader, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -438,15 +819,25 @@ mod tests {
                 let mut body = vec![0; length];
                 std::io::Read::read_exact(&mut reader, &mut body).unwrap();
                 let mut stream = stream;
-                let (status, kind, bytes) = if !auth {
+                let (status, kind, bytes) = if web_page {
+                    ("200 OK", "text/html", b"<html>DSM</html>".to_vec())
+                } else if !auth {
                     ("401 Unauthorized", "text/plain", b"no".to_vec())
-                } else if line.starts_with("PROPFIND /photo/TV/ ") {
+                } else if line.starts_with("PROPFIND /home/ ") {
                     (
                         "207 Multi-Status",
                         "application/xml",
-                        br#"<?xml version="1.0"?><D:multistatus xmlns:D="DAV:"><D:response><D:href>/photo/TV/</D:href></D:response><D:response><D:href>/photo/TV/Sea%20view.jpg</D:href></D:response></D:multistatus>"#.to_vec(),
+                        LISTING.as_bytes().to_vec(),
                     )
-                } else if line.starts_with("GET /photo/TV/Sea%20view.jpg ") {
+                } else if line.starts_with("PROPFIND /home/LG-TV/ ") {
+                    (
+                        "207 Multi-Status",
+                        "application/xml",
+                        br#"<?xml version="1.0"?><D:multistatus xmlns:D="DAV:"><D:response><D:href>/home/LG-TV/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response><D:response><D:href>/home/LG-TV/Sea%20view.jpg</D:href></D:response></D:multistatus>"#.to_vec(),
+                    )
+                } else if line.starts_with("GET /home/LG-TV/Sea%20view.jpg ")
+                    || line.starts_with("GET /home/Cyberpunk2077%202025-11-23%2020-56-42_282.png ")
+                {
                     ("200 OK", "image/jpeg", picture.clone())
                 } else {
                     ("404 Not Found", "text/plain", b"missing".to_vec())
@@ -459,11 +850,10 @@ mod tests {
                 let _ = stream.write_all(&bytes);
             }
         });
-        format!("http://{address}/photo/TV")
+        format!("http://{address}/home")
     }
 
-    #[test]
-    fn worker_lists_downloads_and_prepares_a_nas_picture() {
+    fn jpeg() -> Vec<u8> {
         let mut jpeg = Vec::new();
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 80)
             .encode_image(&image::RgbImage::from_pixel(
@@ -472,7 +862,23 @@ mod tests {
                 image::Rgb([90, 120, 160]),
             ))
             .unwrap();
-        let url = mock_nas(jpeg);
+        jpeg
+    }
+
+    #[test]
+    fn a_web_page_is_not_an_empty_folder() {
+        let settings = WebDavSettings {
+            url: mock_nas(vec![], true),
+            username: "tv".into(),
+            password: "secret".into(),
+        };
+        let error = scan(&agent(), &settings, TEST_TIME).unwrap_err();
+        assert!(error.contains("web page"), "{error}");
+    }
+
+    #[test]
+    fn worker_scans_subfolders_downloads_chosen_pictures_and_makes_previews() {
+        let url = mock_nas(jpeg(), false);
         let cache = std::env::temp_dir().join(format!("luma-nas-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&cache);
         let mut service = Service::new(cache.clone()).unwrap();
@@ -496,15 +902,29 @@ mod tests {
             password: "secret".into(),
         };
         service.send(Command::Check(settings.clone()));
-        assert!(matches!(
-            service
-                .receiver
-                .recv_timeout(Duration::from_secs(20))
-                .unwrap(),
-            Event::Listed(Ok(1))
-        ));
+        match service
+            .receiver
+            .recv_timeout(Duration::from_secs(20))
+            .unwrap()
+        {
+            Event::Listed(Ok(catalog)) => {
+                assert_eq!(catalog.folders, vec!["LG-TV/"]);
+                assert_eq!(
+                    catalog.pictures,
+                    vec![
+                        "Cyberpunk2077 2025-11-23 20-56-42_282.png",
+                        "LG-TV/Sea view.jpg"
+                    ]
+                );
+                assert!(!catalog.partial);
+                assert!(catalog.previews.is_empty());
+                assert_eq!(summary(&catalog), "Connected · 2 pictures in 2 folders.");
+            }
+            _ => panic!("expected a listing"),
+        }
         service.send(Command::Pick {
-            settings,
+            settings: settings.clone(),
+            selection: vec!["LG-TV/".into()],
             exclude: String::new(),
         });
         match service
@@ -512,10 +932,8 @@ mod tests {
             .recv_timeout(Duration::from_secs(120))
             .unwrap()
         {
-            Event::Ready {
-                wallpaper, name, ..
-            } => {
-                assert_eq!(name, "Sea view.jpg");
+            Event::Ready { wallpaper, name } => {
+                assert_eq!(name, "LG-TV/Sea view.jpg");
                 assert!(wallpaper.id.starts_with("nas-"));
                 assert!(std::path::Path::new(&wallpaper.image()).is_file());
                 assert_eq!(cached(&cache).len(), 1);
@@ -523,6 +941,32 @@ mod tests {
             Event::Failed(error) => panic!("{error}"),
             _ => panic!("expected a picture"),
         }
+        service.want(&settings, vec!["LG-TV/Sea view.jpg".into()]);
+        match service
+            .receiver
+            .recv_timeout(Duration::from_secs(120))
+            .unwrap()
+        {
+            Event::Preview(path) => assert_eq!(path, "LG-TV/Sea view.jpg"),
+            _ => panic!("expected a preview"),
+        }
+        let preview = service.preview_path(&settings, "LG-TV/Sea view.jpg");
+        let bytes = std::fs::read(&preview).unwrap();
+        let image = image::load_from_memory(&bytes).unwrap();
+        assert_eq!((image.width(), image.height()), (480, 270));
+        // A fresh check knows the preview already exists.
+        service.send(Command::Check(settings));
+        match service
+            .receiver
+            .recv_timeout(Duration::from_secs(20))
+            .unwrap()
+        {
+            Event::Listed(Ok(catalog)) => {
+                assert_eq!(catalog.previews, vec!["LG-TV/Sea view.jpg"]);
+            }
+            _ => panic!("expected a listing"),
+        }
+        drop(service);
         let _ = std::fs::remove_dir_all(&cache);
     }
 
@@ -534,5 +978,7 @@ mod tests {
         assert!(!valid_url("ftp://nas/photo"));
         assert!(!valid_url("http://"));
         assert_eq!(percent_decode("Beach%20Day.jpg"), "Beach Day.jpg");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_encode("a b/ü.png"), "a%20b/%C3%BC.png");
     }
 }

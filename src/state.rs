@@ -157,6 +157,16 @@ pub enum Target {
     TileRemove(String),
     TileEditor,
     WallpaperSource,
+    /// Backgrounds › NAS pictures: opens the folder browser.
+    NasBrowse,
+    /// NAS browser: Folders or All pictures.
+    NasView,
+    /// NAS browser: use the open folder (or, at the start, every picture).
+    NasUseFolder,
+    /// NAS browser: forget every chosen folder and picture.
+    NasClear,
+    /// NAS browser: a folder or picture in the grid.
+    NasItem(usize),
     /// Appearance swatch: 0 is off, then solids, then gradients.
     Accent(usize),
 }
@@ -248,6 +258,8 @@ pub enum Subpage {
     InputIcons(String),
     /// Entity picker of a Home Assistant widget.
     HaEntity(HomeWidget),
+    /// Settings › Backgrounds › NAS pictures, showing this folder ("" is the start folder).
+    Nas(String),
     WeatherLocation,
     Temperature,
     WeatherStyle,
@@ -290,6 +302,8 @@ pub enum Effect {
     DeleteWallpaper(String),
     /// Download a random NAS picture as the background.
     NasPick,
+    /// Read the NAS folder again.
+    NasCheck,
     /// Remove every preference, upload and cache of this launcher.
     DeleteAllData,
     /// Phone setup saved new connection details: check them.
@@ -374,7 +388,12 @@ pub struct State {
     /// Prepared NAS pictures (current and the one it may fade from).
     pub nas_wallpapers: Vec<crate::wallpapers::Wallpaper>,
     /// Last NAS check or pick: picture count, or what went wrong.
-    pub nas_status: Option<Result<usize, String>>,
+    /// What the NAS folder holds, or why it could not be read.
+    pub nas_catalog: Option<Result<crate::webdav::Catalog, String>>,
+    /// Why the last NAS picture could not be shown.
+    pub nas_error: Option<String>,
+    /// NAS pictures whose preview is in the cache, with the preview's file.
+    pub nas_previews: std::collections::HashMap<String, String>,
     pub nas_busy: bool,
     pub ha: crate::home_assistant::HaState,
     pub phone_setup: Option<Result<crate::companion::Session, String>>,
@@ -445,7 +464,9 @@ impl State {
             wallpaper_load: None,
             wallpaper_pending: None,
             nas_wallpapers: vec![],
-            nas_status: None,
+            nas_catalog: None,
+            nas_error: None,
+            nas_previews: std::collections::HashMap::new(),
             nas_busy: false,
             ha: crate::home_assistant::HaState::default(),
             phone_setup: None,
@@ -1377,6 +1398,146 @@ impl State {
         self.dirty = true;
     }
 
+    /// The folder the NAS browser shows, while it is open.
+    pub fn nas_folder(&self) -> Option<&str> {
+        match &self.subpage {
+            Some(Subpage::Nas(folder)) => Some(folder),
+            _ => None,
+        }
+    }
+
+    /// The NAS browser's grid, as (path, is a folder): folders first, then pictures; or
+    /// every picture in the All pictures view.
+    pub fn nas_items(&self) -> Vec<(String, bool)> {
+        let (Some(folder), Some(Ok(catalog))) = (self.nas_folder(), &self.nas_catalog) else {
+            return vec![];
+        };
+        if self.preferences.nas_all_pictures {
+            return catalog
+                .pictures
+                .iter()
+                .map(|path| (path.clone(), false))
+                .collect();
+        }
+        let (folders, pictures) = catalog.children(folder);
+        folders
+            .into_iter()
+            .map(|path| (path.to_owned(), true))
+            .chain(pictures.into_iter().map(|path| (path.to_owned(), false)))
+            .collect()
+    }
+
+    /// After a new listing, keeps the NAS browser's folder and focus valid.
+    pub fn nas_browse_clamp(&mut self) {
+        let Some(folder) = self.nas_folder().map(str::to_owned) else {
+            return;
+        };
+        if let Some(Ok(catalog)) = &self.nas_catalog
+            && !folder.is_empty()
+            && !catalog.folders.contains(&folder)
+        {
+            self.subpage = Some(Subpage::Nas(String::new()));
+        }
+        if let Target::NasItem(index) = self.focus {
+            let count = self.nas_items().len();
+            self.focus = if count == 0 {
+                Target::NasView
+            } else {
+                Target::NasItem(index.min(count - 1))
+            };
+        }
+    }
+
+    /// Whether rotation uses this NAS folder or picture (itself or through a folder).
+    pub fn nas_chosen(&self, path: &str) -> bool {
+        crate::webdav::included(path, &self.preferences.nas_selection)
+    }
+
+    /// Ticks or unticks a NAS folder or picture for rotation; "" means every picture.
+    pub fn nas_toggle(&mut self, path: &str) -> Vec<Effect> {
+        let selection = &mut self.preferences.nas_selection;
+        if path.is_empty() {
+            selection.clear();
+        } else if let Some(position) = selection.iter().position(|chosen| chosen == path) {
+            selection.remove(position);
+        } else if crate::webdav::included(path, selection) {
+            // Inside a chosen folder: untick the folder instead.
+            return vec![];
+        } else {
+            if path.ends_with('/') {
+                selection.retain(|chosen| !chosen.starts_with(path));
+            }
+            selection.push(path.to_owned());
+        }
+        self.dirty = true;
+        vec![Effect::Save]
+    }
+
+    fn open_nas_browser(&mut self) -> Vec<Effect> {
+        self.subpage = Some(Subpage::Nas(String::new()));
+        self.scroll = 0.;
+        self.focus = Target::NasView;
+        self.pressed = None;
+        if !self.preferences.reduced_motion {
+            self.panel_started = Some(Instant::now());
+        }
+        self.dirty = true;
+        if matches!(self.nas_catalog, Some(Ok(_))) {
+            vec![]
+        } else {
+            vec![Effect::NasCheck]
+        }
+    }
+
+    /// Remote navigation inside the NAS browser: three buttons above a three-column grid.
+    fn nas_direction(&self, direction: Direction) -> Option<Target> {
+        let count = self.nas_items().len();
+        let buttons = [Target::NasView, Target::NasUseFolder, Target::NasClear];
+        if let Some(column) = buttons.iter().position(|target| *target == self.focus) {
+            return Some(match direction {
+                Direction::Left if column == 0 => Target::Sidebar(self.section),
+                Direction::Left => buttons[column - 1].clone(),
+                Direction::Right => buttons[(column + 1).min(2)].clone(),
+                Direction::Up => Target::SettingsMenu,
+                Direction::Down if count > 0 => Target::NasItem(column.min(count - 1)),
+                Direction::Down => self.focus.clone(),
+            });
+        }
+        let Target::NasItem(index) = self.focus else {
+            return None;
+        };
+        Some(match direction {
+            Direction::Left if index % 3 == 0 => Target::Sidebar(self.section),
+            Direction::Left => Target::NasItem(index - 1),
+            Direction::Right if index % 3 < 2 && index + 1 < count => Target::NasItem(index + 1),
+            Direction::Up if index < 3 => buttons[index % 3].clone(),
+            Direction::Up => Target::NasItem(index - 3),
+            Direction::Down if (index / 3 + 1) * 3 < count => {
+                Target::NasItem((index + 3).min(count - 1))
+            }
+            _ => self.focus.clone(),
+        })
+    }
+
+    /// Back in a NAS subfolder goes to its parent folder.
+    fn nas_up(&mut self) -> bool {
+        let Some(folder) = self.nas_folder().map(str::to_owned) else {
+            return false;
+        };
+        if folder.is_empty() || self.preferences.nas_all_pictures {
+            return false;
+        }
+        self.subpage = Some(Subpage::Nas(crate::webdav::parent(&folder).to_owned()));
+        self.scroll = 0.;
+        self.focus = self
+            .nas_items()
+            .iter()
+            .position(|(path, _)| *path == folder)
+            .map_or(Target::NasView, Target::NasItem);
+        self.dirty = true;
+        true
+    }
+
     pub fn background_id(&self, index: usize) -> Option<&str> {
         self.background_ids().nth(index)
     }
@@ -1600,6 +1761,7 @@ impl State {
             }
             Some(Subpage::AppDrawer) => Target::Setting(13),
             Some(Subpage::RecentApps) => Target::Setting(12),
+            Some(Subpage::Nas(_)) => Target::NasBrowse,
             None => Target::Sidebar(self.section),
         };
         self.scroll = 0.;
@@ -2264,6 +2426,29 @@ impl State {
                     return vec![];
                 }
             }
+            if self.overlay.is_none()
+                && self.nas_folder().is_some()
+                && let Some(next) = self.nas_direction(direction)
+            {
+                if next != self.focus {
+                    self.focus(next, controls);
+                }
+                return vec![];
+            }
+            if self.focus == Target::NasBrowse {
+                match direction {
+                    Direction::Left => self.focus(Target::WallpaperSource, controls),
+                    Direction::Up => {
+                        let count = self.background_count();
+                        self.focus(
+                            Target::Background(count.saturating_sub(1) / 3 * 3),
+                            controls,
+                        );
+                    }
+                    Direction::Down | Direction::Right => {}
+                }
+                return vec![];
+            }
             if let Target::Background(index) = self.focus {
                 match direction {
                     Direction::Right if index + 1 < self.background_count() => {
@@ -2323,7 +2508,8 @@ impl State {
                         );
                     }
                     Direction::Left => self.focus(Target::Sidebar(1), controls),
-                    Direction::Down | Direction::Right => {}
+                    Direction::Right => self.focus(Target::NasBrowse, controls),
+                    Direction::Down => {}
                 }
                 return vec![];
             }
@@ -2439,6 +2625,14 @@ impl State {
 
     pub fn options(&mut self) {
         if self.overlay.is_some() || self.moving.is_some() {
+            return;
+        }
+        if let Target::NasItem(index) = self.focus {
+            // Hold OK on a folder: tick or untick the whole folder.
+            if let Some((path, true)) = self.nas_items().get(index).cloned() {
+                let effects = self.nas_toggle(&path);
+                self.deferred.extend(effects);
+            }
             return;
         }
         if let Target::Background(index) = self.focus {
@@ -2920,6 +3114,44 @@ impl State {
                     % all.len()];
                 self.preferences.wallpaper_source = next;
                 return vec![Effect::Save, Effect::ConnectionsChanged];
+            }
+            Target::NasBrowse => return self.open_nas_browser(),
+            Target::NasView => {
+                self.preferences.nas_all_pictures = !self.preferences.nas_all_pictures;
+                self.subpage = Some(Subpage::Nas(String::new()));
+                self.scroll = 0.;
+                self.dirty = true;
+                return vec![Effect::Save];
+            }
+            Target::NasUseFolder => {
+                let folder = if self.preferences.nas_all_pictures {
+                    String::new()
+                } else {
+                    self.nas_folder().unwrap_or_default().to_owned()
+                };
+                return self.nas_toggle(&folder);
+            }
+            Target::NasClear => {
+                self.preferences.nas_selection.clear();
+                self.dirty = true;
+                return vec![Effect::Save];
+            }
+            Target::NasItem(index) => {
+                let Some((path, folder)) = self.nas_items().get(index).cloned() else {
+                    return vec![];
+                };
+                if !folder {
+                    return self.nas_toggle(&path);
+                }
+                self.subpage = Some(Subpage::Nas(path));
+                self.scroll = 0.;
+                self.focus = if self.nas_items().is_empty() {
+                    Target::NasView
+                } else {
+                    Target::NasItem(0)
+                };
+                self.dirty = true;
+                return vec![];
             }
             Target::TvSettings => {
                 if matches!(self.overlay, Some(Overlay::Settings)) {
@@ -3681,7 +3913,8 @@ impl State {
                         | Subpage::AppDrawer
                         | Subpage::Weather
                         | Subpage::Shortcuts
-                        | Subpage::Attributions,
+                        | Subpage::Attributions
+                        | Subpage::Nas(_),
                     ) => {
                         return vec![];
                     }
@@ -3941,6 +4174,9 @@ impl State {
         }
         if self.page == Page::Settings && matches!(self.focus, Target::Sidebar(_)) {
             self.open(0);
+            return vec![];
+        }
+        if self.page == Page::Settings && self.nas_up() {
             return vec![];
         }
         if self.page == Page::Settings && self.subpage.is_some() {

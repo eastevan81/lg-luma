@@ -415,9 +415,10 @@ fn effects(
 ) -> bool {
     for effect in effects {
         match effect {
-            effect @ (Effect::NasPick | Effect::DeleteAllData | Effect::ConnectionsChanged) => {
-                state.deferred.push(effect)
-            }
+            effect @ (Effect::NasPick
+            | Effect::NasCheck
+            | Effect::DeleteAllData
+            | Effect::ConnectionsChanged) => state.deferred.push(effect),
             Effect::Save => {
                 if let Err(error) = storage::save(preferences, &state.preferences) {
                     eprintln!("{error}");
@@ -945,6 +946,7 @@ fn run() -> Result<(), String> {
         .to_path_buf();
     let nas_cache = data_directory.join("nas-cache");
     let mut webdav_service = webdav::Service::new(nas_cache.clone())?;
+    let mut last_preview_key = (None, false, Target::NasView, 0, false, false);
     let mut ha_service = home_assistant::Service::new()?;
     state.nas_wallpapers = webdav::cached(&nas_cache);
     if state.preferences.webdav.configured() && options.script.is_empty() {
@@ -1488,8 +1490,14 @@ fn run() -> Result<(), String> {
             match event {
                 connections::Event::Saved(saved) => {
                     state.preferences.home_assistant = saved.home_assistant;
+                    if saved.webdav.url != state.preferences.webdav.url {
+                        // Chosen folders belong to the old address.
+                        state.preferences.nas_selection.clear();
+                    }
                     state.preferences.webdav = saved.webdav;
-                    state.nas_status = None;
+                    state.nas_catalog = None;
+                    state.nas_error = None;
+                    state.nas_previews.clear();
                     state.dirty = true;
                     if let Err(error) = storage::save(&preferences_path, &state.preferences) {
                         eprintln!("{error}");
@@ -1542,17 +1550,30 @@ fn run() -> Result<(), String> {
                 webdav::Event::Ready { wallpaper, name } => {
                     webdav_service.busy = false;
                     state.nas_ready(wallpaper, name);
-                    state.nas_status = Some(Ok(state
-                        .nas_status
-                        .as_ref()
-                        .and_then(|s| s.as_ref().ok().copied())
-                        .unwrap_or(1)));
+                    state.nas_error = None;
                     if let Err(error) = storage::save(&preferences_path, &state.preferences) {
                         eprintln!("{error}");
                     }
                 }
                 webdav::Event::Listed(result) => {
-                    state.nas_status = Some(result);
+                    if let Ok(catalog) = &result {
+                        state.nas_previews = catalog
+                            .previews
+                            .iter()
+                            .map(|path| {
+                                let file =
+                                    webdav_service.preview_path(&state.preferences.webdav, path);
+                                (path.clone(), file)
+                            })
+                            .collect();
+                    }
+                    state.nas_catalog = Some(result);
+                    state.nas_browse_clamp();
+                    state.dirty = true;
+                }
+                webdav::Event::Preview(path) => {
+                    let file = webdav_service.preview_path(&state.preferences.webdav, &path);
+                    state.nas_previews.insert(path, file);
                     state.dirty = true;
                 }
                 webdav::Event::Failed(error) => {
@@ -1560,17 +1581,60 @@ fn run() -> Result<(), String> {
                     webdav_service.busy = false;
                     state.nas_busy = false;
                     state.wallpaper_pending = None;
-                    state.nas_status = Some(Err(error));
+                    state.nas_error = Some(error);
                     state.dirty = true;
                 }
             }
+        }
+        // NAS browser previews: the pictures nearest the focused tile first.
+        let preview_key = (
+            state.nas_folder().map(str::to_owned),
+            state.preferences.nas_all_pictures,
+            state.focus.clone(),
+            state.nas_previews.len(),
+            state.nas_catalog.is_some(),
+            visible,
+        );
+        if preview_key != last_preview_key {
+            let wanted = if visible && state.nas_folder().is_some() {
+                let items = state.nas_items();
+                let focused = match state.focus {
+                    Target::NasItem(index) => index,
+                    _ => 0,
+                };
+                let mut order: Vec<usize> = (0..items.len()).collect();
+                order.sort_by_key(|index| index.abs_diff(focused));
+                order
+                    .into_iter()
+                    .filter_map(|index| {
+                        let (path, folder) = &items[index];
+                        (!folder && !state.nas_previews.contains_key(path)).then(|| path.clone())
+                    })
+                    .collect()
+            } else {
+                vec![]
+            };
+            webdav_service.want(&state.preferences.webdav, wanted);
+            last_preview_key = preview_key;
         }
         for effect in std::mem::take(&mut state.deferred) {
             match effect {
                 state::Effect::NasPick => webdav_service.send(webdav::Command::Pick {
                     settings: state.preferences.webdav.clone(),
+                    selection: state.preferences.nas_selection.clone(),
                     exclude: String::new(),
                 }),
+                state::Effect::Save => {
+                    if let Err(error) = storage::save(&preferences_path, &state.preferences) {
+                        eprintln!("{error}");
+                    }
+                }
+                state::Effect::NasCheck => {
+                    if state.preferences.webdav.configured() {
+                        webdav_service
+                            .send(webdav::Command::Check(state.preferences.webdav.clone()));
+                    }
+                }
                 state::Effect::ConnectionsChanged => {
                     ha_service.refresh();
                     if state.preferences.webdav.configured() {
@@ -1585,7 +1649,9 @@ fn run() -> Result<(), String> {
                     state.preferences = model::Preferences::default();
                     state.greetings = greetings::Engine::default();
                     state.nas_wallpapers.clear();
-                    state.nas_status = None;
+                    state.nas_catalog = None;
+                    state.nas_error = None;
+                    state.nas_previews.clear();
                     state.wallpaper_load = None;
                     state.ha = home_assistant::HaState::default();
                     state.previous_background = None;

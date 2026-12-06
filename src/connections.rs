@@ -143,7 +143,7 @@ fn apply(current: &Connections, form: &Form) -> Result<Connections, String> {
     if form.clear_webdav {
         next.webdav = WebDavSettings::default();
     } else {
-        let url = clean(&form.webdav_url, 500)?;
+        let url = crate::webdav::normalized_url(&clean(&form.webdav_url, 500)?);
         if !url.is_empty() && !crate::webdav::valid_url(&url) {
             return Err(
                 "Enter the NAS folder as http://…, e.g. http://192.168.1.20:5005/photo/TV".into(),
@@ -157,6 +157,32 @@ fn apply(current: &Connections, form: &Form) -> Result<Connections, String> {
         }
     }
     Ok(next)
+}
+
+/// Connects to what is set up and says how it went, for the phone page. Unset services are
+/// `null`. Runs on the phone setup worker, never on the SDL thread.
+fn check(connections: &Connections) -> serde_json::Value {
+    let result = |ok: bool, message: String| serde_json::json!({"ok": ok, "message": message});
+    let home_assistant = connections.home_assistant.configured().then(|| {
+        match crate::home_assistant::check(&connections.home_assistant) {
+            Ok(()) => result(true, "Connected to Home Assistant.".into()),
+            Err(error) => result(false, error),
+        }
+    });
+    let nas = connections.webdav.configured().then(|| {
+        match crate::webdav::scan(
+            &crate::webdav::agent(),
+            &connections.webdav,
+            crate::webdav::TEST_TIME,
+        ) {
+            Ok(catalog) => result(
+                !catalog.pictures.is_empty(),
+                crate::webdav::summary(&catalog),
+            ),
+            Err(error) => result(false, error),
+        }
+    });
+    serde_json::json!({"home_assistant": home_assistant, "nas": nas})
 }
 
 fn listing(current: &Connections) -> serde_json::Value {
@@ -322,7 +348,7 @@ fn serve(
         };
         return response(stream, "200 OK", kind, body);
     }
-    if request.method != "POST" || route != "save" {
+    if request.method != "POST" || !matches!(route, "save" | "test") {
         return error_response(stream, "405 Method Not Allowed", "Not allowed");
     }
     let form = match read_form(&mut reader, &request, &valid, deadline) {
@@ -335,8 +361,13 @@ fn serve(
     drop(reader);
     match apply(current, &form) {
         Ok(next) => {
-            let body = listing(&next);
-            commit(next)?;
+            let mut body = listing(&next);
+            if route == "save" {
+                commit(next.clone())?;
+            }
+            // Save and Test both report whether the TV can actually connect.
+            body["checks"] = check(&next);
+            body["saved"] = (route == "save").into();
             let _ = json(stream, "200 OK", &body);
             Ok(())
         }

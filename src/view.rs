@@ -2703,15 +2703,10 @@ fn background_info(out: &mut Scene, state: &State, y: f32) {
     } else if state.nas_busy {
         lines.push(language.t("nasLoading").to_owned());
     }
-    lines.push(if !state.preferences.webdav.configured() {
-        language.t("nasNotSetUp").to_owned()
-    } else {
-        match &state.nas_status {
-            Some(Ok(count)) => language.format("nasPictures", &[("count", &count.to_string())]),
-            Some(Err(error)) => format!("{}: {error}", language.t("sourceNas")),
-            None => language.t("nasChecking").to_owned(),
-        }
-    });
+    lines.extend(nas_status_lines(state));
+    if let Some(error) = &state.nas_error {
+        lines.push(format!("{}: {error}", language.t("sourceNas")));
+    }
     for (index, line) in lines.into_iter().enumerate() {
         out.text(
             line,
@@ -2721,6 +2716,209 @@ fn background_info(out: &mut Scene, state: &State, y: f32) {
             false,
         );
     }
+}
+
+/// What the NAS folder holds and what rotation uses from it.
+fn nas_status_lines(state: &State) -> Vec<String> {
+    let language = state.preferences.language;
+    if !state.preferences.webdav.configured() {
+        return vec![language.t("nasNotSetUp").to_owned()];
+    }
+    match &state.nas_catalog {
+        None => vec![language.t("nasChecking").to_owned()],
+        Some(Err(error)) => vec![format!("{}: {error}", language.t("sourceNas"))],
+        Some(Ok(catalog)) => {
+            let mut summary = language.format(
+                "nasSummary",
+                &[
+                    ("count", &catalog.pictures.len().to_string()),
+                    ("folders", &(catalog.folders.len() + 1).to_string()),
+                ],
+            );
+            if catalog.partial {
+                summary = format!("{summary} · {}", language.t("nasPartial"));
+            }
+            let selection = &state.preferences.nas_selection;
+            let chosen = if selection.is_empty() {
+                language.t("nasAllChosen").to_owned()
+            } else {
+                language.format(
+                    "nasChosen",
+                    &[("count", &catalog.chosen(selection).len().to_string())],
+                )
+            };
+            vec![summary, chosen]
+        }
+    }
+}
+
+/// Settings › Backgrounds › NAS pictures: buttons, where you are, and a grid of folders and
+/// pictures with previews. Only rows near the viewport are drawn.
+fn nas_browser(out: &mut Scene, state: &State, assets: &Assets) {
+    let language = state.preferences.language;
+    let s = state.scroll;
+    let folder = state.nas_folder().unwrap_or_default();
+    let all = state.preferences.nas_all_pictures;
+    let selection = &state.preferences.nas_selection;
+    let label = text(20.8, 550, -0.02);
+    let view_label = language.t("nasView");
+    let view_width =
+        (assets.width(view_label, label) + nas_view_value_width(assets, language) + 111.6)
+            .ceil()
+            .min(420.);
+    row(
+        out,
+        state,
+        assets,
+        Row {
+            target: Target::NasView,
+            rect: Rect::new(640., 164.8 - s, view_width, 64.),
+            title: view_label,
+            icon: Some("grid"),
+            value: Some(language.t(if all { "nasViewAll" } else { "nasViewFolders" })),
+            description: None,
+            selected: false,
+            chevron: false,
+        },
+    );
+    let use_key = if all || folder.is_empty() {
+        if selection.is_empty() {
+            "nasAllUsed"
+        } else {
+            "nasUseAll"
+        }
+    } else if state.nas_chosen(folder) {
+        "nasFolderUsed"
+    } else {
+        "nasUseFolder"
+    };
+    let use_label = language.t(use_key);
+    let use_width = (assets.width(use_label, label) + 88.).ceil().min(420.);
+    row(
+        out,
+        state,
+        assets,
+        Row {
+            target: Target::NasUseFolder,
+            rect: Rect::new(660. + view_width, 164.8 - s, use_width, 64.),
+            title: use_label,
+            icon: Some("check"),
+            value: None,
+            description: None,
+            selected: false,
+            chevron: false,
+        },
+    );
+    let clear_label = language.t("nasClear");
+    let clear_width = (assets.width(clear_label, label) + 88.).ceil().min(320.);
+    row(
+        out,
+        state,
+        assets,
+        Row {
+            target: Target::NasClear,
+            rect: Rect::new(680. + view_width + use_width, 164.8 - s, clear_width, 64.),
+            title: clear_label,
+            icon: Some("circle-minus"),
+            value: None,
+            description: None,
+            selected: false,
+            chevron: false,
+        },
+    );
+    // Where you are, then what rotation uses.
+    let place = if all {
+        language.t("nasViewAll").to_owned()
+    } else {
+        std::iter::once("NAS")
+            .chain(folder.split('/').filter(|part| !part.is_empty()))
+            .collect::<Vec<_>>()
+            .join(" / ")
+    };
+    let mut lines = vec![place];
+    lines.extend(nas_status_lines(state));
+    lines.push(language.t("nasBrowseHint").to_owned());
+    for (index, line) in lines.iter().enumerate() {
+        out.text(
+            line.as_str(),
+            Rect::new(644., 252.8 + index as f32 * 28. - s, 1110., 26.),
+            text(17., 450, 0.),
+            c(0xf5f5f5, if index == 0 { 0.86 } else { 0.62 }),
+            false,
+        );
+    }
+    let top = 252.8 + lines.len() as f32 * 28. + 20.;
+    let items = state.nas_items();
+    if items.is_empty() {
+        if matches!(state.nas_catalog, Some(Ok(_))) {
+            out.text(
+                language.t("nasEmptyFolder"),
+                Rect::new(644., top - s, 1110., 26.),
+                text(17., 450, 0.),
+                c(0xf5f5f5, 0.62),
+                false,
+            );
+        }
+        return;
+    }
+    let pitch = 226.5;
+    let first = ((s - top - 300.) / pitch).floor().max(0.) as usize * 3;
+    let last = (((s + 1080. - top) / pitch).ceil().max(0.) as usize + 2) * 3;
+    for (index, (path, is_folder)) in items.iter().enumerate().take(last).skip(first) {
+        let rect = Rect::new(
+            640. + (index % 3) as f32 * 380.,
+            top + (index / 3) as f32 * pitch - s,
+            360.,
+            202.5,
+        );
+        out.shadow(rect, 16., 15., 3., 0.13);
+        let preview = (!is_folder).then(|| state.nas_previews.get(path)).flatten();
+        if let Some(file) = preview {
+            out.image(file.clone(), rect, 16., false);
+        } else {
+            out.shape(rect, 16., c(0x2a3034, 1.));
+            out.icon(
+                assets,
+                if *is_folder { "folder" } else { "image" },
+                Rect::new(rect.x + 156., rect.y + 52., 48., 48.),
+                c(0xe4e4e4, if *is_folder { 0.8 } else { 0.4 }),
+            );
+        }
+        // The name on a dark band at the bottom.
+        let band = Rect::new(rect.x, rect.y + rect.h - 44., rect.w, 44.);
+        out.shape(band, 0., c(0x0c0f12, 0.55));
+        let shown = if all {
+            path.as_str()
+        } else {
+            crate::webdav::name(path)
+        };
+        out.text(
+            shown,
+            Rect::new(band.x + 14., band.y + 10., band.w - 56., 24.),
+            text(16., 500, 0.),
+            c(0xffffff, 0.9),
+            false,
+        );
+        out.border(rect, 16., 1., c(0xffffff, 0.086));
+        if state.nas_chosen(path) {
+            out.border(rect.inset(-2.), 18., 2., c(0xdedede, 1.));
+            let check = Rect::new(rect.x + rect.w - 32., rect.y + 10., 21.6, 21.6);
+            out.shape(check, 10.8, c(0xf3f3f3, 1.));
+            out.icon(assets, "check", check.inset(3.6), c(0x333333, 1.));
+        }
+        if state.focus == Target::NasItem(index) {
+            out.ring(rect, 16.);
+        }
+        out.control(Target::NasItem(index), rect, true);
+    }
+}
+
+fn nas_view_value_width(assets: &Assets, language: Language) -> f32 {
+    ["nasViewFolders", "nasViewAll"]
+        .into_iter()
+        .map(|key| assets.width(language.t(key), text(18.4, 450, 0.)))
+        .fold(0., f32::max)
+        .ceil()
 }
 
 fn gradient_value_width(assets: &Assets, language: Language) -> f32 {
@@ -2776,6 +2974,7 @@ fn row(out: &mut Scene, state: &State, assets: &Assets, row: Row<'_>) {
         Target::WallpaperCycle => Some(rotation_value_width(assets, state.preferences.language)),
         Target::WallpaperGradient => Some(gradient_value_width(assets, state.preferences.language)),
         Target::WallpaperSource => Some(source_value_width(assets, state.preferences.language)),
+        Target::NasView => Some(nas_view_value_width(assets, state.preferences.language)),
         _ => None,
     };
     let right_inset = if let Some(width) = compact_value_width {
@@ -2786,6 +2985,8 @@ fn row(out: &mut Scene, state: &State, assets: &Assets, row: Row<'_>) {
         row.target,
         Target::UploadWallpaper
             | Target::WallpaperCycle
+            | Target::NasUseFolder
+            | Target::NasClear
             | Target::WidgetAdd
             | Target::WidgetReset
             | Target::Widget(2)
@@ -3406,6 +3607,11 @@ fn settings_sidebar(out: &mut Scene, state: &State, assets: &Assets) {
                 Some(Subpage::WidgetPosition(widget)) => {
                     Some(vec![language.t(widget.key()), language.t("widgetPosition")])
                 }
+                Some(Subpage::Nas(folder)) => Some(
+                    std::iter::once(language.t("nasBrowse"))
+                        .chain(folder.split('/').filter(|part| !part.is_empty()))
+                        .collect(),
+                ),
                 Some(Subpage::Input(id)) => Some(vec![
                     state
                         .inventory
@@ -3602,6 +3808,13 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
             }
             return;
         }
+        if let Subpage::Nas(_) = subpage {
+            nas_browser(out, state, assets);
+            if let Some(opened) = state.panel_started {
+                out.fade(start, (opened.elapsed().as_secs_f32() / 0.15).min(1.), 1.);
+            }
+            return;
+        }
         if let Subpage::HaEntity(widget) = subpage {
             ha_entity_picker(out, state, assets, *widget);
             if let Some(opened) = state.panel_started {
@@ -3708,7 +3921,7 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
             | Subpage::Market(_) => {
                 unreachable!()
             }
-            Subpage::WidgetPosition(_) | Subpage::HaEntity(_) => unreachable!(),
+            Subpage::WidgetPosition(_) | Subpage::HaEntity(_) | Subpage::Nas(_) => unreachable!(),
             Subpage::Language => Language::ALL
                 .into_iter()
                 .map(|option| (option.name(), None, option == language))
@@ -4005,6 +4218,25 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
                     description: None,
                     selected: false,
                     chevron: false,
+                },
+            );
+            let browse_label = language.t("nasBrowse");
+            let browse_width = (assets.width(browse_label, text(20.8, 550, -0.02)) + 140.)
+                .ceil()
+                .min(400.);
+            row(
+                out,
+                state,
+                assets,
+                Row {
+                    target: Target::NasBrowse,
+                    rect: Rect::new(660. + source_width, below, browse_width, 64.),
+                    title: browse_label,
+                    icon: Some("folder"),
+                    value: None,
+                    description: None,
+                    selected: false,
+                    chevron: true,
                 },
             );
             background_info(out, state, below + 84.);
