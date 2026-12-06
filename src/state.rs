@@ -677,6 +677,14 @@ impl State {
     }
 
     /// Home's lifecycle relaunch returns directly to Home, even from an overlay.
+    /// A phone companion page (QR code) is open; it closes when Luma loses focus.
+    pub fn companion_open(&self) -> bool {
+        matches!(
+            self.overlay,
+            Some(Overlay::WallpaperUpload | Overlay::TileEditor | Overlay::PhoneSetup)
+        )
+    }
+
     pub fn return_home(&mut self) -> Vec<Effect> {
         // Commit keyboard drafts before open() clears their settings subpage.
         let pending = self.finish_text_input();
@@ -1714,10 +1722,7 @@ impl State {
             // The TV keyboard owns its arrows until Done/Back dismisses it.
             return vec![];
         }
-        if matches!(
-            self.overlay,
-            Some(Overlay::WallpaperUpload | Overlay::TileEditor)
-        ) {
+        if self.companion_open() {
             return vec![];
         }
         if let Some(id) = self.moving.clone() {

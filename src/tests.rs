@@ -4210,6 +4210,31 @@ fn settings_app_cards_draw_shadows_faces_then_logos_like_the_drawer() {
 }
 
 #[test]
+fn phone_setup_and_delete_all_data_are_drawn() {
+    use crate::state::{PHONE_SETUP_ROW, RESET_ROW, SYSTEM_SECTION};
+    for (row, focus) in [
+        (PHONE_SETUP_ROW, Target::CloseDialog),
+        (RESET_ROW, Target::CancelDelete),
+    ] {
+        let mut state = ready();
+        state.open(2);
+        state.section = SYSTEM_SECTION;
+        state.focus = Target::Setting(row);
+        state.activate();
+        assert!(state.overlay.is_some());
+        let scene = scene(&state);
+        // Only the dialog's own controls are reachable, and its focused button is among them.
+        assert!(scene.controls.iter().any(|control| control.target == focus));
+        assert!(
+            !scene
+                .controls
+                .iter()
+                .any(|control| control.target == Target::Setting(row))
+        );
+    }
+}
+
+#[test]
 fn delete_all_data_asks_first_and_cancel_keeps_everything() {
     use crate::state::{RESET_ROW, SYSTEM_SECTION};
     let mut state = ready();
