@@ -166,7 +166,7 @@ test('release feed and standalone manifest share the same verified package metad
   assert.equal(standalone.type, 'native');
   assert.equal(standalone.rootRequired, true);
   assert.equal(standalone.sourceUrl, 'https://github.com/example/luma');
-  const releaseUrl = `https://github.com/example/luma/releases/download/v${app.version}`;
+  const releaseUrl = `https://raw.githubusercontent.com/example/luma/main/repo`;
   assert.equal(standalone.ipkUrl, `${releaseUrl}/${filename}`);
   assert.equal(standalone.iconUri, `${releaseUrl}/${app.largeIcon}`);
   assert.equal(standalone.ipkSize, ipk.length);

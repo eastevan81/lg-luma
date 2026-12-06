@@ -14,10 +14,11 @@ const requestedTag =
 if (requestedTag && requestedTag !== tag)
   throw new Error(`Release tag must be ${tag}, matching the packaged app version.`);
 
-const repository = process.env.GITHUB_REPOSITORY || 'ecklf/lg-luma';
+const repository = process.env.GITHUB_REPOSITORY || 'eastevan81/luma-custom';
 if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) throw new Error('Invalid GitHub repository name.');
 const sourceUrl = `https://github.com/${repository}`;
-const releaseUrl = `${sourceUrl}/releases/download/${tag}`;
+// Fork: feed, IPK and icon live in the repo's repo/ folder (no GitHub release needed).
+const releaseUrl = `https://raw.githubusercontent.com/${repository}/main/repo`;
 const filename = `${manifest.id}_${manifest.version}_arm.ipk`;
 const output = path.join(root, 'dist');
 const bytes = await fs.readFile(path.join(output, filename));

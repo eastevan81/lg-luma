@@ -904,6 +904,9 @@ fn run() -> Result<(), String> {
     let platform = Platform::new(webos);
     let webhook_service = webhook::Service::new();
     let update_service = update::Service::new(public_update_checks);
+    // Fork: the launcher rarely restarts, so re-check the feed every 6 hours.
+    const UPDATE_RECHECK: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
+    let mut next_update_check = std::time::Instant::now() + UPDATE_RECHECK;
     effects(
         vec![Effect::Refresh],
         &mut state,
@@ -1590,6 +1593,13 @@ fn run() -> Result<(), String> {
             visible,
             OffsetDateTime::now_utc().unix_timestamp(),
         );
+        if public_update_checks && std::time::Instant::now() >= next_update_check {
+            next_update_check = std::time::Instant::now() + UPDATE_RECHECK;
+            if state.update_status != update::Status::Checking && !state.update_busy() {
+                state.update_status = update::Status::Checking;
+                state.update_check_requested = true;
+            }
+        }
         if std::mem::take(&mut state.update_check_requested) {
             if let Some(version) = &options.test_update_version {
                 state.update_response(Ok(
