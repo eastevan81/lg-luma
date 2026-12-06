@@ -44,14 +44,17 @@ Tests: `cargo test --workspace` 522 passed (incl. mock NAS and mock HA worker te
 weather/translations/startup/markets/brands pass. `tests/smoke.mjs` was updated for the 3-state
 rotation button but not re-run yet.
 
+## Status (2026-12-06)
+
+CI (GitHub Actions, run by hand on `dev-3.15`, run 3) passed: lint, unit tests, all six smoke
+suites and the verified ARM IPK. That IPK and feed were copied into `repo/` and `main` was
+fast-forwarded, so the in-app updater and Homebrew feed now offer 3.15.0. Still **not TV-tested**.
+
 ## Still to do
 
-1. Re-run `xvfb-run -a node tests/smoke.mjs` (with `LIBGL_ALWAYS_SOFTWARE=1`).
-2. Build the TV IPK (see below), then `node tools/package.mjs`, `node tools/repository.mjs`,
-   `node tools/publish-repo.mjs` (copies IPK + feed into `repo/`).
-3. Give the IPK to the owner to test; only after OK merge to `main` and push, so the Homebrew feed
-   and in-app updater offer 3.15.0.
-4. Not done: NAS videos. Clippy (newer than the pinned 1.93) flags 3 spots in untouched upstream code.
+1. Test 3.15.0 on the TV; fix on `dev-3.15`, rebuild with CI (Actions › CI › Run workflow),
+   copy the `luma-release` files into `repo/` and push `main` again.
+2. Not done: NAS videos.
 
 ## Building without nix (what worked in a sandbox without static.rust-lang.org)
 
