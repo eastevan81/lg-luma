@@ -4286,19 +4286,19 @@ fn nas_browser_opens_folders_ticks_pictures_and_goes_back_up() {
     let mut state = ready();
     state.open(2);
     state.section = 1;
-    state.preferences.webdav.url = "http://192.168.1.101:5005/home/".into();
+    state.preferences.webdav.url = "http://192.0.2.10:5005/home/".into();
     state.nas_catalog = Some(Ok(crate::webdav::Catalog {
-        folders: vec!["LG-TV/".into(), "LG-TV/Pictures/".into()],
+        folders: vec!["Photos/".into(), "Photos/Pictures/".into()],
         pictures: vec![
-            "Cyberpunk.png".into(),
-            "LG-TV/Pictures/a.jpg".into(),
-            "LG-TV/Pictures/b.jpg".into(),
+            "Sunset.png".into(),
+            "Photos/Pictures/a.jpg".into(),
+            "Photos/Pictures/b.jpg".into(),
         ],
         ..Default::default()
     }));
     state
         .nas_previews
-        .insert("Cyberpunk.png".into(), "previews/cyberpunk.jpg".into());
+        .insert("Sunset.png".into(), "previews/cyberpunk.jpg".into());
     // Backgrounds: Source › right › NAS pictures.
     state.focus = Target::WallpaperSource;
     state.direction(Direction::Right, &controls(&state));
@@ -4309,10 +4309,10 @@ fn nas_browser_opens_folders_ticks_pictures_and_goes_back_up() {
     );
     assert_eq!(state.subpage, Some(Subpage::Nas(String::new())));
     assert_eq!(state.focus, Target::NasView);
-    // The start folder: the LG-TV folder, then the picture with its preview.
+    // The start folder: the Photos folder, then the picture with its preview.
     assert_eq!(
         state.nas_items(),
-        vec![("LG-TV/".into(), true), ("Cyberpunk.png".into(), false)]
+        vec![("Photos/".into(), true), ("Sunset.png".into(), false)]
     );
     let drawn = scene(&state);
     assert!(
@@ -4328,29 +4328,29 @@ fn nas_browser_opens_folders_ticks_pictures_and_goes_back_up() {
     )));
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::NasItem(0));
-    // OK opens LG-TV, then Pictures.
+    // OK opens Photos, then Pictures.
     state.activate();
-    assert_eq!(state.subpage, Some(Subpage::Nas("LG-TV/".into())));
+    assert_eq!(state.subpage, Some(Subpage::Nas("Photos/".into())));
     assert_eq!(state.focus, Target::NasItem(0));
     state.activate();
-    assert_eq!(state.subpage, Some(Subpage::Nas("LG-TV/Pictures/".into())));
+    assert_eq!(state.subpage, Some(Subpage::Nas("Photos/Pictures/".into())));
     // OK on a picture ticks it; rotation then uses only that one.
     state.direction(Direction::Right, &controls(&state));
     assert_eq!(state.focus, Target::NasItem(1));
     assert_eq!(state.activate(), vec![Effect::Save]);
     assert_eq!(
         state.preferences.nas_selection,
-        vec!["LG-TV/Pictures/b.jpg"]
+        vec!["Photos/Pictures/b.jpg"]
     );
-    assert!(state.nas_chosen("LG-TV/Pictures/b.jpg"));
-    assert!(!state.nas_chosen("LG-TV/Pictures/a.jpg"));
+    assert!(state.nas_chosen("Photos/Pictures/b.jpg"));
+    assert!(!state.nas_chosen("Photos/Pictures/a.jpg"));
     // Use this folder replaces single pictures inside it.
     state.focus = Target::NasUseFolder;
     assert_eq!(state.activate(), vec![Effect::Save]);
-    assert_eq!(state.preferences.nas_selection, vec!["LG-TV/Pictures/"]);
+    assert_eq!(state.preferences.nas_selection, vec!["Photos/Pictures/"]);
     // Back goes up one folder at a time and keeps the folder focused.
     state.back();
-    assert_eq!(state.subpage, Some(Subpage::Nas("LG-TV/".into())));
+    assert_eq!(state.subpage, Some(Subpage::Nas("Photos/".into())));
     assert_eq!(state.focus, Target::NasItem(0));
     // Holding OK on a folder unticks it.
     state.options();

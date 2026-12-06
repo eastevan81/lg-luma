@@ -722,8 +722,8 @@ mod tests {
     const LISTING: &str = r#"<?xml version="1.0" encoding="utf-8"?>
 <D:multistatus xmlns:D="DAV:">
 <D:response xmlns:lp1="DAV:"><D:href>/home/</D:href><D:propstat><D:prop><lp1:resourcetype><D:collection/></lp1:resourcetype><D:getcontenttype>httpd/unix-directory</D:getcontenttype></D:prop></D:propstat></D:response>
-<D:response xmlns:lp1="DAV:"><D:href>/home/LG-TV/</D:href><D:propstat><D:prop><lp1:resourcetype><D:collection/></lp1:resourcetype></D:prop></D:propstat></D:response>
-<D:response xmlns:lp1="DAV:"><D:href>/home/Cyberpunk2077%202025-11-23%2020-56-42_282.png</D:href><D:propstat><D:prop><lp1:resourcetype/><D:getcontenttype>image/png</D:getcontenttype></D:prop></D:propstat></D:response>
+<D:response xmlns:lp1="DAV:"><D:href>/home/Photos/</D:href><D:propstat><D:prop><lp1:resourcetype><D:collection/></lp1:resourcetype></D:prop></D:propstat></D:response>
+<D:response xmlns:lp1="DAV:"><D:href>/home/Sea%20light.png</D:href><D:propstat><D:prop><lp1:resourcetype/><D:getcontenttype>image/png</D:getcontenttype></D:prop></D:propstat></D:response>
 <D:response><D:href>/home/notes.txt</D:href></D:response>
 <D:response><D:href>/home/@eaDir/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response>
 </D:multistatus>"#;
@@ -735,11 +735,8 @@ mod tests {
             found,
             vec![
                 ("/home/".to_owned(), true),
-                ("/home/LG-TV/".to_owned(), true),
-                (
-                    "/home/Cyberpunk2077%202025-11-23%2020-56-42_282.png".to_owned(),
-                    false
-                ),
+                ("/home/Photos/".to_owned(), true),
+                ("/home/Sea%20light.png".to_owned(), false),
                 ("/home/notes.txt".to_owned(), false),
                 ("/home/@eaDir/".to_owned(), true),
             ]
@@ -755,18 +752,18 @@ mod tests {
     #[test]
     fn paths_names_and_selection() {
         let settings = WebDavSettings {
-            url: "http://192.168.1.101:5005/home/".into(),
+            url: "http://192.0.2.10:5005/home/".into(),
             ..Default::default()
         };
         assert_eq!(
-            url_of(&settings, "LG-TV/Pictures/a b.png"),
-            "http://192.168.1.101:5005/home/LG-TV/Pictures/a%20b.png"
+            url_of(&settings, "Photos/Pictures/a b.png"),
+            "http://192.0.2.10:5005/home/Photos/Pictures/a%20b.png"
         );
-        assert_eq!(url_of(&settings, ""), "http://192.168.1.101:5005/home/");
-        assert_eq!(name("LG-TV/Pictures/"), "Pictures");
+        assert_eq!(url_of(&settings, ""), "http://192.0.2.10:5005/home/");
+        assert_eq!(name("Photos/Pictures/"), "Pictures");
         assert_eq!(name("a.png"), "a.png");
-        assert_eq!(parent("LG-TV/Pictures/"), "LG-TV/");
-        assert_eq!(parent("LG-TV/a.png"), "LG-TV/");
+        assert_eq!(parent("Photos/Pictures/"), "Photos/");
+        assert_eq!(parent("Photos/a.png"), "Photos/");
         assert_eq!(parent("a.png"), "");
         let catalog = Catalog {
             folders: vec!["A/".into(), "A/B/".into(), "C/".into()],
@@ -829,14 +826,14 @@ mod tests {
                         "application/xml",
                         LISTING.as_bytes().to_vec(),
                     )
-                } else if line.starts_with("PROPFIND /home/LG-TV/ ") {
+                } else if line.starts_with("PROPFIND /home/Photos/ ") {
                     (
                         "207 Multi-Status",
                         "application/xml",
-                        br#"<?xml version="1.0"?><D:multistatus xmlns:D="DAV:"><D:response><D:href>/home/LG-TV/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response><D:response><D:href>/home/LG-TV/Sea%20view.jpg</D:href></D:response></D:multistatus>"#.to_vec(),
+                        br#"<?xml version="1.0"?><D:multistatus xmlns:D="DAV:"><D:response><D:href>/home/Photos/</D:href><D:propstat><D:prop><D:resourcetype><D:collection/></D:resourcetype></D:prop></D:propstat></D:response><D:response><D:href>/home/Photos/Sea%20view.jpg</D:href></D:response></D:multistatus>"#.to_vec(),
                     )
-                } else if line.starts_with("GET /home/LG-TV/Sea%20view.jpg ")
-                    || line.starts_with("GET /home/Cyberpunk2077%202025-11-23%2020-56-42_282.png ")
+                } else if line.starts_with("GET /home/Photos/Sea%20view.jpg ")
+                    || line.starts_with("GET /home/Sea%20light.png ")
                 {
                     ("200 OK", "image/jpeg", picture.clone())
                 } else {
@@ -908,13 +905,10 @@ mod tests {
             .unwrap()
         {
             Event::Listed(Ok(catalog)) => {
-                assert_eq!(catalog.folders, vec!["LG-TV/"]);
+                assert_eq!(catalog.folders, vec!["Photos/"]);
                 assert_eq!(
                     catalog.pictures,
-                    vec![
-                        "Cyberpunk2077 2025-11-23 20-56-42_282.png",
-                        "LG-TV/Sea view.jpg"
-                    ]
+                    vec!["Photos/Sea view.jpg", "Sea light.png"]
                 );
                 assert!(!catalog.partial);
                 assert!(catalog.previews.is_empty());
@@ -924,7 +918,7 @@ mod tests {
         }
         service.send(Command::Pick {
             settings: settings.clone(),
-            selection: vec!["LG-TV/".into()],
+            selection: vec!["Photos/".into()],
             exclude: String::new(),
         });
         match service
@@ -933,7 +927,7 @@ mod tests {
             .unwrap()
         {
             Event::Ready { wallpaper, name } => {
-                assert_eq!(name, "LG-TV/Sea view.jpg");
+                assert_eq!(name, "Photos/Sea view.jpg");
                 assert!(wallpaper.id.starts_with("nas-"));
                 assert!(std::path::Path::new(&wallpaper.image()).is_file());
                 assert_eq!(cached(&cache).len(), 1);
@@ -941,16 +935,16 @@ mod tests {
             Event::Failed(error) => panic!("{error}"),
             _ => panic!("expected a picture"),
         }
-        service.want(&settings, vec!["LG-TV/Sea view.jpg".into()]);
+        service.want(&settings, vec!["Photos/Sea view.jpg".into()]);
         match service
             .receiver
             .recv_timeout(Duration::from_secs(120))
             .unwrap()
         {
-            Event::Preview(path) => assert_eq!(path, "LG-TV/Sea view.jpg"),
+            Event::Preview(path) => assert_eq!(path, "Photos/Sea view.jpg"),
             _ => panic!("expected a preview"),
         }
-        let preview = service.preview_path(&settings, "LG-TV/Sea view.jpg");
+        let preview = service.preview_path(&settings, "Photos/Sea view.jpg");
         let bytes = std::fs::read(&preview).unwrap();
         let image = image::load_from_memory(&bytes).unwrap();
         assert_eq!((image.width(), image.height()), (480, 270));
@@ -962,7 +956,7 @@ mod tests {
             .unwrap()
         {
             Event::Listed(Ok(catalog)) => {
-                assert_eq!(catalog.previews, vec!["LG-TV/Sea view.jpg"]);
+                assert_eq!(catalog.previews, vec!["Photos/Sea view.jpg"]);
             }
             _ => panic!("expected a listing"),
         }
