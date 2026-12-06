@@ -44,7 +44,8 @@
     "changeset": "changeset",
     "version:release": "changeset version && pnpm version:sync && oxfmt --write CHANGELOG.md",
     "version:sync": "node tools/sync-version.mjs",
-    "version:check": "node tools/sync-version.mjs --check"
+    "version:check": "node tools/sync-version.mjs --check",
+    "publish:repo": "node tools/publish-repo.mjs"
   },
   "devDependencies": {
     "@changesets/cli": "3.0.3",
