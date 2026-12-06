@@ -546,7 +546,9 @@ fn combined_greeting_upgrades_separate_date_defaults_and_preserves_custom_positi
 
 #[test]
 fn dock_is_not_a_control_and_its_glass_is_not_clipped_to_the_content_area() {
-    let rendered = scene(&ready());
+    let mut state = ready();
+    state.inventory.inputs.clear();
+    let rendered = scene(&state);
     assert!(
         !rendered
             .controls
@@ -573,6 +575,8 @@ fn compact_dock_centers_visible_cards_and_their_pointer_targets() {
     use crate::state::{HOME_DOCK_PADDING, HOME_TILE_PITCH, HOME_TILE_WIDTH};
     for n in 1..=7 {
         let mut state = ready();
+        // Input tiles in the dock are covered by their own tests.
+        state.inventory.inputs.clear();
         // Keep the real inventory and hide everything else, as on the TV.
         let ids: Vec<_> = state
             .inventory
@@ -646,8 +650,10 @@ fn compact_dock_centers_visible_cards_and_their_pointer_targets() {
 }
 
 #[test]
-fn home_dock_leaves_a_48_pixel_bottom_gap_and_keeps_cards_clickable() {
+fn home_dock_leaves_a_35_pixel_bottom_gap_and_keeps_cards_clickable() {
     let mut state = ready();
+    // Input tiles in the dock are covered by their own tests.
+    state.inventory.inputs.clear();
     state.preferences.app_drawer_style = crate::model::AppDrawerStyle::Minimal;
     let rendered = scene(&state);
     let glass = rendered
@@ -658,7 +664,7 @@ fn home_dock_leaves_a_48_pixel_bottom_gap_and_keeps_cards_clickable() {
             _ => None,
         })
         .unwrap();
-    assert!((1080. - glass.y - glass.h - 48.).abs() < 0.001);
+    assert!((1080. - glass.y - glass.h - 35.).abs() < 0.001);
     let cards: Vec<_> = rendered
         .controls
         .iter()
@@ -679,21 +685,23 @@ fn home_dock_leaves_a_48_pixel_bottom_gap_and_keeps_cards_clickable() {
 #[test]
 fn lowered_home_dock_keeps_the_drawer_endpoint_and_transition_monotonic() {
     let mut state = ready();
+    // Input tiles in the dock are covered by their own tests.
+    state.inventory.inputs.clear();
     state.preferences.app_drawer_style = crate::model::AppDrawerStyle::Minimal;
-    assert!((state.dock_y() - 853.6).abs() < 0.001);
+    assert!((state.dock_y() - 866.6).abs() < 0.001);
     state.open(1);
     let mut previous_y = state.dock_y();
     for step in 1..=20 {
         state.drawer_visibility = step as f32 / 20.;
         let y = state.dock_y();
         assert!(y < previous_y);
-        assert!((164.8 - 0.001..853.6).contains(&y));
+        assert!((164.8 - 0.001..866.6).contains(&y));
         previous_y = y;
     }
     assert!((state.dock_y() - 164.8).abs() < 0.001);
     state.preferences.reduced_motion = true;
     state.open(0);
-    assert!((state.dock_y() - 853.6).abs() < 0.001);
+    assert!((state.dock_y() - 866.6).abs() < 0.001);
     state.open(1);
     assert!((state.dock_y() - 164.8).abs() < 0.001);
 }
@@ -1021,6 +1029,8 @@ fn corners_and_weather_setup_are_remote_accessible() {
 #[test]
 fn input_pills_respect_visibility_and_launch_without_a_dropdown() {
     let mut state = ready();
+    // Home shows inputs in the dock; the header pills remain on the Apps page.
+    state.open(1);
     let id = state.inventory.inputs[0].id.clone();
     state.inventory.inputs[0].connected = Some(false);
     assert!(
@@ -1058,6 +1068,8 @@ fn input_pills_respect_visibility_and_launch_without_a_dropdown() {
 #[test]
 fn input_pills_hug_short_labels_and_center_fitted_text() {
     let mut state = ready();
+    // Home shows inputs in the dock; the header pills remain on the Apps page.
+    state.open(1);
     let id = state.inventory.inputs[0].id.clone();
     state
         .preferences
@@ -1112,6 +1124,8 @@ fn input_connection_dot_only_appears_on_hover_remote_focus_or_press() {
         .flat_map(|connected| [Some(true), Some(false), None].map(|signal| (connected, signal)))
     {
         let mut state = ready();
+        // Home shows inputs in the dock; the header pills remain on the Apps page.
+        state.open(1);
         let id = state.inventory.inputs[0].id.clone();
         state.inventory.inputs[0].connected = connected;
         state.inventory.inputs[0].signal = signal;
@@ -1254,6 +1268,8 @@ fn clock_is_time_only_and_corner_actions_use_luma_and_settings_icons() {
 fn input_status_slot_animates_width_in_and_out_without_refitting_the_label() {
     for reduced_motion in [false, true] {
         let mut state = ready();
+        // Home shows inputs in the dock; the header pills remain on the Apps page.
+        state.open(1);
         state.preferences.reduced_motion = reduced_motion;
         let id = state.inventory.inputs[0].id.clone();
         let target = Target::Input(id.clone());
@@ -1311,9 +1327,12 @@ fn input_status_slot_animates_width_in_and_out_without_refitting_the_label() {
 #[test]
 fn reaching_favorites_from_the_drawer_closes_it_and_preserves_the_column() {
     for reduced_motion in [false, true] {
-        for favorites in [0, 3, 9] {
+        // The dock holds only favorites now: six or more fill every column.
+        for favorites in [6, 9] {
             for column in 0..6 {
                 let mut state = ready();
+                // Input tiles in the dock are covered by their own tests.
+                state.inventory.inputs.clear();
                 state.preferences.reduced_motion = reduced_motion;
                 state.preferences.favorites = Some(
                     state
@@ -1422,9 +1441,12 @@ fn all_apps_remain_manageable_when_hidden_and_favoriting_restores_them() {
 #[test]
 fn empty_favorites_and_empty_inventory_still_offer_drawer_and_settings() {
     let mut state = ready();
+    // Input tiles in the dock are covered by their own tests.
+    state.inventory.inputs.clear();
     state.preferences.favorites = Some(vec![]);
     state.open(0);
-    assert_eq!(state.focus, Target::App(state.dock_apps()[0].id.clone()));
+    assert!(state.dock_apps().is_empty());
+    assert!(controls(&state).iter().any(|c| c.target == state.focus));
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.page, Page::Apps);
     assert!(matches!(state.focus, Target::App(_)));
@@ -1478,7 +1500,7 @@ fn drawer_animation_does_not_change_grid_layout_or_scroll_on_open() {
 }
 
 #[test]
-fn dock_backfills_without_promoting_hidden_or_duplicate_apps() {
+fn dock_shows_only_favorites_without_hidden_or_duplicate_apps() {
     for count in [0, 1, 3, 6, 8] {
         let mut state = ready();
         let ids: Vec<_> = state
@@ -1495,7 +1517,7 @@ fn dock_backfills_without_promoting_hidden_or_duplicate_apps() {
             .push(state.inventory.apps.last().unwrap().id.clone());
         let saved = state.preferences.favorites.clone();
         let dock = state.dock_apps();
-        assert_eq!(dock.len(), count.max(6));
+        assert_eq!(dock.len(), count);
         assert_eq!(
             dock.iter()
                 .take(count)
@@ -1526,13 +1548,15 @@ fn dock_backfills_without_promoting_hidden_or_duplicate_apps() {
     let mut state = ready();
     state.inventory.apps.truncate(3);
     state.preferences.favorites = Some(vec![]);
-    assert_eq!(state.dock_apps().len(), 3);
-    assert!(state.drawer_apps().is_empty());
+    assert!(state.dock_apps().is_empty());
+    assert_eq!(state.drawer_apps().len(), 3);
 }
 
 #[test]
 fn settings_move_action_reorders_only_saved_favorites() {
     let mut state = ready();
+    // Input tiles in the dock are covered by their own tests.
+    state.inventory.inputs.clear();
     state.preferences.favorites = Some(vec!["netflix".into(), "amazon".into()]);
     manage_apps(&mut state);
     state.focus = Target::App("netflix".into());
@@ -1564,29 +1588,8 @@ fn settings_move_action_reorders_only_saved_favorites() {
     );
     state.back();
     assert!(state.moving.is_none());
-    let filler = state.dock_apps()[2].id.clone();
-    state.focus = Target::App(filler.clone());
-    state.hold();
-    assert!(
-        state.moving.is_none(),
-        "backfilled cards cannot enter reorder mode"
-    );
-    manage_apps(&mut state);
-    state.focus = Target::App(filler);
-    state.options();
-    assert!(
-        !controls(&state)
-            .iter()
-            .any(|control| control.target == Target::MoveApp)
-    );
-    state.focus = Target::MoveApp;
-    state.activate();
-    assert!(state.moving.is_none());
-    assert_eq!(state.page, Page::Settings);
-    assert_eq!(
-        state.preferences.favorites.as_ref().unwrap(),
-        &["amazon", "netflix"]
-    );
+    // The dock holds only the two favorites: there are no backfilled cards to move.
+    assert_eq!(state.dock_apps().len(), 2);
 }
 
 #[test]
@@ -1726,4 +1729,118 @@ fn connecting_the_first_input_gives_an_empty_dropdown_a_valid_remote_target() {
     assert_eq!(state.activate(), vec![Effect::Launch(id)]);
     assert_eq!(state.focus, Target::InputsMenu);
     assert!(state.overlay.is_none());
+}
+
+#[test]
+fn switched_on_inputs_sit_in_the_dock_and_not_on_home_keeps_them_in_the_drawer() {
+    let mut state = super::ready();
+    state.preferences.favorites = Some(vec!["netflix".into(), "amazon".into()]);
+    for input in &mut state.inventory.inputs {
+        input.connected = Some(false);
+    }
+    state.inventory.inputs[0].connected = Some(true);
+    state.inventory.inputs[0].signal = Some(true);
+    let id = state.inventory.inputs[0].id.clone();
+    let tile = |state: &State| {
+        controls(state)
+            .into_iter()
+            .find(|control| control.target == Target::Input(id.clone()))
+    };
+    // On Home the input is a tile after the favorites, in the centred dock.
+    let card = state.favorites_viewport();
+    let rect = tile(&state).expect("input tile on Home").rect;
+    assert!(rect.y > 800.);
+    assert!(rect.x > card.x + card.w);
+    let right = rect.x + rect.w + crate::state::HOME_DOCK_PADDING;
+    assert!(
+        (card.x - (1920. - right)).abs() < 0.5,
+        "the dock stays centred"
+    );
+    // Remote: right from the last favorite reaches the input, then wraps to the first app.
+    state.focus = Target::App("amazon".into());
+    state.direction(Direction::Right, &controls(&state));
+    assert_eq!(state.focus, Target::Input(id.clone()));
+    state.direction(Direction::Right, &controls(&state));
+    assert_eq!(state.focus, Target::App("netflix".into()));
+    // Plugged in but no picture (e.g. an AV receiver passing audio only): not on Home.
+    state.inventory.inputs[0].signal = Some(false);
+    assert!(tile(&state).is_none());
+    state.inventory.inputs[0].signal = Some(true);
+    // Not on Home: gone from Home, still in the drawer's inputs.
+    state
+        .preferences
+        .input_modes
+        .insert(id.clone(), InputMode::NotHome);
+    assert!(tile(&state).is_none());
+    assert!(state.dock_inputs().is_empty());
+    state.open(1);
+    assert!(tile(&state).is_some());
+}
+
+#[test]
+fn six_favorites_and_inputs_stay_on_screen_and_scroll() {
+    let mut state = super::ready();
+    let favorites: Vec<_> = state
+        .inventory
+        .apps
+        .iter()
+        .take(8)
+        .map(|app| app.id.clone())
+        .collect();
+    state.preferences.favorites = Some(favorites.clone());
+    for input in &mut state.inventory.inputs {
+        input.connected = Some(true);
+        input.signal = Some(true);
+    }
+    let card = state.favorites_viewport();
+    let total = card.w + state.dock_inputs_width();
+    assert!(card.x >= 60. - 0.01 && card.x + total <= 1860. + 0.01);
+    // The last favorite is reachable: focus reveals it inside the narrower card.
+    state.focus = Target::App(favorites[7].clone());
+    state.reveal_focus(&controls(&state));
+    let rect = controls(&state)
+        .into_iter()
+        .find(|control| control.target == state.focus)
+        .unwrap()
+        .rect;
+    let (left, right) = state.home_strip();
+    assert!(rect.x >= left - 0.01 && rect.x + rect.w <= right + 0.01);
+}
+
+#[test]
+fn widget_shadow_styles_add_draws_behind_the_widgets() {
+    use crate::model::WidgetShadow;
+    let mut state = ready();
+    let count = |state: &State, test: &dyn Fn(&Draw) -> bool| {
+        scene(state).draw.iter().filter(|draw| test(draw)).count()
+    };
+    let dark_text = |draw: &Draw| matches!(draw, Draw::Text(_, _, _, color, _) if color[0] == 0. && color[3] > 0.);
+    let shadows = |draw: &Draw| matches!(draw, Draw::Shadow(..));
+    let off_text = count(&state, &dark_text);
+    let off_shadows = count(&state, &shadows);
+    state.preferences.widget_shadow = WidgetShadow::Soft;
+    assert!(count(&state, &dark_text) > off_text);
+    state.preferences.widget_shadow = WidgetShadow::Outline;
+    let outline = count(&state, &dark_text);
+    assert!(outline > off_text);
+    state.preferences.widget_shadow = WidgetShadow::Glow;
+    assert!(count(&state, &shadows) > off_shadows);
+    state.preferences.widget_shadow = WidgetShadow::Card;
+    assert!(count(&state, &shadows) > off_shadows);
+    // Strength changes the soft shadow.
+    state.preferences.widget_shadow = WidgetShadow::Soft;
+    let alpha = |state: &State| {
+        scene(state)
+            .draw
+            .iter()
+            .filter_map(|draw| match draw {
+                Draw::Text(_, _, _, color, _) if color[0] == 0. && color[3] > 0. => Some(color[3]),
+                _ => None,
+            })
+            .fold(0., f32::max)
+    };
+    state.preferences.widget_shadow_strength = crate::model::ShadowStrength::Light;
+    let light = alpha(&state);
+    state.preferences.widget_shadow_strength = crate::model::ShadowStrength::Strong;
+    assert!(alpha(&state) > light);
 }

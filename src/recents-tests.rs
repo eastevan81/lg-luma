@@ -410,27 +410,20 @@ fn short_back_from_other_pages_returns_home_without_opening_recents() {
 }
 
 #[test]
-fn home_header_has_only_inputs_and_clock_settings() {
+fn home_header_has_only_clock_settings_and_inputs_sit_in_the_dock() {
     let state = ready();
     let header: Vec<_> = controls(&state)
         .into_iter()
         .filter(|control| control.rect.y < 120.)
         .collect();
-    assert_eq!(
-        header.len(),
-        state
-            .inventory
-            .inputs
-            .iter()
-            .filter(|input| state.preferences.input_visible(input))
-            .count()
-            + 1
-    );
-    assert!(
-        header
-            .iter()
-            .all(|control| matches!(control.target, Target::Input(_) | Target::SettingsMenu))
-    );
+    assert_eq!(header.len(), 1);
+    assert_eq!(header[0].target, Target::SettingsMenu);
+    let docked: Vec<_> = controls(&state)
+        .into_iter()
+        .filter(|control| matches!(control.target, Target::Input(_)))
+        .collect();
+    assert_eq!(docked.len(), state.dock_inputs().len());
+    assert!(docked.iter().all(|control| control.rect.y > 800.));
 }
 
 #[test]

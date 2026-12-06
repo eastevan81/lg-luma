@@ -30,13 +30,35 @@ fn random_u64() -> u64 {
     u64::from_le_bytes(bytes)
 }
 
-/// A random background other than `current` (when there is another one).
-pub fn random(ids: &[String], current: &str) -> Option<String> {
-    let others: Vec<_> = ids.iter().filter(|id| *id != current).collect();
-    if others.is_empty() {
+/// Shuffle bag: every id is picked once before any repeats, and never `current` twice in a
+/// row. `shown` holds this round's picks; ids that no longer exist are dropped from it.
+pub fn shuffle(ids: &[String], shown: &mut Vec<String>, current: &str) -> Option<String> {
+    use std::collections::HashSet;
+    let all: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    shown.retain(|id| all.contains(id.as_str()));
+    // The picture on screen when a round starts counts as already shown.
+    if shown.is_empty() && all.contains(current) {
+        shown.push(current.to_owned());
+    }
+    let seen: HashSet<&str> = shown.iter().map(String::as_str).collect();
+    let mut left: Vec<&String> = ids
+        .iter()
+        .filter(|id| *id != current && !seen.contains(id.as_str()))
+        .collect();
+    if left.is_empty() {
+        // A new round; the picture on screen counts as already shown.
+        shown.clear();
+        if all.contains(current) {
+            shown.push(current.to_owned());
+        }
+        left = ids.iter().filter(|id| *id != current).collect();
+    }
+    if left.is_empty() {
         return None;
     }
-    Some(others[(random_u64() % others.len() as u64) as usize].clone())
+    let pick = left[(random_u64() % left.len() as u64) as usize].clone();
+    shown.push(pick.clone());
+    Some(pick)
 }
 
 /// Heads or tails, for mixing TV and NAS pictures.
@@ -120,5 +142,43 @@ mod tests {
             assert!(!preferences.wallpaper_cycle);
             assert!(!preferences.show_greeting);
         }
+    }
+}
+
+#[cfg(test)]
+mod shuffle_tests {
+    use super::shuffle;
+
+    #[test]
+    fn every_picture_once_before_repeats() {
+        let ids: Vec<String> = (0..7).map(|i| format!("p{i}")).collect();
+        let mut shown = vec![];
+        let mut current = "p0".to_owned();
+        let mut round = vec![];
+        for _ in 0..6 {
+            current = shuffle(&ids, &mut shown, &current).unwrap();
+            round.push(current.clone());
+        }
+        round.sort();
+        round.dedup();
+        assert_eq!(
+            round.len(),
+            6,
+            "six different pictures before p0 could repeat"
+        );
+        assert!(!round.contains(&"p0".to_owned()));
+        // The bag is empty now: a new round starts, without repeating the current picture.
+        let next = shuffle(&ids, &mut shown, &current).unwrap();
+        assert_ne!(next, current);
+    }
+
+    #[test]
+    fn deleted_pictures_leave_the_bag() {
+        let ids = vec!["a".to_owned(), "b".to_owned()];
+        let mut shown = vec!["gone".to_owned(), "a".to_owned()];
+        assert_eq!(shuffle(&ids, &mut shown, "a").as_deref(), Some("b"));
+        assert_eq!(shown, ["a", "b"]);
+        assert_eq!(shuffle(&ids, &mut shown, "b").as_deref(), Some("a"));
+        assert_eq!(shuffle(&["a".to_owned()], &mut vec![], "a"), None);
     }
 }

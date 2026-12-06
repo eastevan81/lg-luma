@@ -48,7 +48,7 @@ rotation button but not re-run yet.
 
 CI (GitHub Actions, run by hand on `dev-3.15`) passed: lint, unit tests, all six smoke
 suites and the verified ARM IPK. That IPK and feed were copied into `repo/` and `main` was
-fast-forwarded, so the in-app updater and Homebrew feed now offer 3.15.3. 3.15.1 fixed the
+fast-forwarded, so the in-app updater and Homebrew feed now offer 3.15.3 (the newest published). 3.15.1 fixed the
 Phone setup and Delete all data dialogs (3.15.0 drew neither). 3.15.2 adds: WebDAV subfolder
 scan, Settings › Backgrounds › NAS pictures (folder browser, tick folders or pictures, all
 pictures view, cached thumbnails), and on the phone page show/hide for secrets plus a Test
@@ -56,13 +56,31 @@ button and a ✓/✗ check after Save. The owner confirmed on the TV that NAS pi
 browser and that Rude works once a weather location is set (headline styles need one).
 3.15.3 adds greeting styles Nice, Naughty and Random, and on the Backgrounds page Next picture,
 Picture fit (Fill, Fit, Stretch; NAS pictures) and Dimming (0 to 100 % of the gradient; between
-the ends the plain and shaded pictures are both drawn). 3.15.3 is **not TV-tested**.
+the ends the plain and shaded pictures are both drawn).
+
+3.16.0 (built locally, **not pushed, not TV-tested**):
+
+- Home dock: favorites only (no filler app), centred, 35 px above the bottom, no drawer row peek.
+  Switched-on inputs (plugged in and sending a picture) follow as tiles after a divider; with
+  inputs the favorites keep the whole tiles that fit and scroll. Input setting Not on Home keeps
+  an input in the drawer only. No input pills top-left on Home. Widget grid starts at y 64.
+- Appearance: Widget shadow (Off, Soft shadow, Outline, Glow, Glass card), Shadow strength
+  (Soft and Glow) and Resolution 1080p / 4K (asks webOS for a 3840×2160 surface on restart;
+  the TV may still give 1080p).
+- Backgrounds: HDR PNGs with cICP PQ / BT.2020 are tone mapped (`src/hdr.rs`); Lanczos when
+  shrinking, Catmull-Rom when enlarging; shuffle bag for TV (`shown_backgrounds`) and NAS
+  (`shuffle.txt` in the NAS cache); Type: Pictures / Videos (beta) / Both.
+- Videos (experimental, `src/video.rs`): NAS mp4/mkv/mov/webm/m4v are played through
+  `luna://com.webos.media` load/play with the NAS login in the URL, and the window clears to
+  transparent while one plays. Unverified: the media service permission for a native app, the
+  window ID, and looping (a video is not restarted when it ends).
+- Naughty lines rewritten (99, flirty, not sexual). Six new input icons: AV receiver, speaker,
+  soundbar, headphones, set-top box, projector.
 
 ## Still to do
 
-1. Test 3.15.3 on the TV; fix on `dev-3.15`, rebuild with CI (Actions › CI › Run workflow),
-   copy the `luma-release` files into `repo/` and push `main` again.
-2. Not done: NAS videos.
+1. Ask the owner, then push `dev-3.15`, run CI and publish 3.16.0 to `repo/` on `main`.
+2. Test 3.16.0 on the TV, especially 4K, videos and input tiles.
 
 ## Building without nix (what worked in a sandbox without static.rust-lang.org)
 

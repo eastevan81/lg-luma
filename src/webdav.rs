@@ -5,6 +5,7 @@
 //! folder browser in Settings › Backgrounds › NAS pictures.
 //! Credentials stay on the TV; nothing here runs on the SDL thread.
 
+use crate::model::BackgroundType;
 use crate::model::WebDavSettings;
 use crate::wallpapers::Wallpaper;
 use std::{
@@ -34,6 +35,8 @@ const MAX_WANTED: usize = 120;
 pub struct Catalog {
     pub folders: Vec<String>,
     pub pictures: Vec<String>,
+    /// Videos for the experimental video background (MP4, MKV, MOV, WebM, M4V).
+    pub videos: Vec<String>,
     /// The scan stopped at a limit (time, folders, files or an unreadable subfolder).
     pub partial: bool,
     /// Pictures that already have a preview in the cache.
@@ -61,6 +64,15 @@ impl Catalog {
                 .map(String::as_str)
                 .collect(),
         )
+    }
+
+    /// The videos rotation may use, from the chosen folders (all when nothing is chosen).
+    pub fn chosen_videos(&self, selection: &[String]) -> Vec<&str> {
+        self.videos
+            .iter()
+            .filter(|path| selection.is_empty() || included(path, selection))
+            .map(String::as_str)
+            .collect()
     }
 
     /// The pictures rotation may use: all of them when nothing is chosen.
@@ -100,6 +112,8 @@ pub enum Command {
         selection: Vec<String>,
         exclude: String,
         fit: crate::model::WallpaperFit,
+        /// Pictures, videos or both (videos are experimental).
+        kind: crate::model::BackgroundType,
     },
     /// Scan the folder again and report what it holds.
     Check(WebDavSettings),
@@ -112,6 +126,12 @@ pub enum Event {
         name: String,
     },
     Listed(Result<Catalog, String>),
+    /// A NAS video to play as the background. `url` carries the NAS login for the TV's media
+    /// player: never log or save it.
+    Video {
+        url: String,
+        name: String,
+    },
     Failed(String),
     /// A preview for this picture is now in the cache.
     Preview(String),
@@ -384,6 +404,13 @@ fn entries(xml: &str) -> Vec<(String, bool)> {
         .collect()
 }
 
+pub fn is_video(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    [".mp4", ".mkv", ".mov", ".webm", ".m4v"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+}
+
 pub fn is_picture(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     [".jpg", ".jpeg", ".png", ".webp"]
@@ -403,6 +430,35 @@ pub fn url_of(settings: &WebDavSettings, path: &str) -> String {
         "{}/{}",
         settings.url.trim().trim_end_matches('/'),
         percent_encode(path)
+    )
+}
+
+/// The video's URL with the NAS login in it, for the TV's media player (which cannot send an
+/// Authorization header).
+pub fn media_url(settings: &WebDavSettings, path: &str) -> String {
+    let url = url_of(settings, path);
+    let user = settings.username.trim();
+    if user.is_empty() {
+        return url;
+    }
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url;
+    };
+    let encode = |text: &str| {
+        text.bytes()
+            .map(|byte| {
+                if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+                    (byte as char).to_string()
+                } else {
+                    format!("%{byte:02X}")
+                }
+            })
+            .collect::<String>()
+    };
+    format!(
+        "{scheme}://{}:{}@{rest}",
+        encode(user),
+        encode(&settings.password)
     )
 }
 
@@ -467,6 +523,7 @@ pub fn scan(
     let mut catalog = Catalog::default();
     let mut folders = BTreeSet::new();
     let mut pictures = BTreeSet::new();
+    let mut videos = BTreeSet::new();
     let mut queue = VecDeque::from([(String::new(), 0)]);
     let mut visited = 0;
     while let Some((folder, depth)) = queue.pop_front() {
@@ -507,11 +564,14 @@ pub fn scan(
                 } else {
                     pictures.insert(relative.to_owned());
                 }
+            } else if is_video(relative) && videos.len() < MAX_FILES {
+                videos.insert(relative.to_owned());
             }
         }
     }
     catalog.folders = folders.into_iter().collect();
     catalog.pictures = pictures.into_iter().collect();
+    catalog.videos = videos.into_iter().collect();
     Ok(catalog)
 }
 
@@ -573,11 +633,9 @@ fn download(agent: &ureq::Agent, settings: &WebDavSettings, url: &str) -> Result
     Ok(bytes)
 }
 
-fn random_index(count: usize) -> usize {
-    let mut bytes = [0; 8];
-    let _ = getrandom::getrandom(&mut bytes);
-    (u64::from_le_bytes(bytes) % count.max(1) as u64) as usize
-}
+/// NAS pictures already shown in this round of the shuffle bag (one path per line).
+const SHUFFLE_FILE: &str = "shuffle.txt";
+const VIDEO_SHUFFLE_FILE: &str = "shuffle-videos.txt";
 
 fn with_previews(cache: &Path, settings: &WebDavSettings, mut catalog: Catalog) -> Catalog {
     catalog.previews = catalog
@@ -593,17 +651,25 @@ fn worker(cache: &Path, commands: &mpsc::Receiver<Command>, events: &mpsc::Sende
     let agent = agent();
     let mut listing: Option<(String, Instant, Catalog)> = None;
     let mut last = String::new();
+    let mut bag: Vec<String> = std::fs::read_to_string(cache.join(SHUFFLE_FILE))
+        .map(|text| text.lines().map(str::to_owned).collect())
+        .unwrap_or_default();
+    let mut video_bag: Vec<String> = std::fs::read_to_string(cache.join(VIDEO_SHUFFLE_FILE))
+        .map(|text| text.lines().map(str::to_owned).collect())
+        .unwrap_or_default();
     while let Ok(command) = commands.recv() {
-        let (settings, pick, selection, exclude, fit) = match command {
+        let (settings, pick, selection, exclude, fit, kind) = match command {
             Command::Pick {
                 settings,
                 selection,
                 exclude,
                 fit,
-            } => (settings, true, selection, exclude, fit),
+                kind,
+            } => (settings, true, selection, exclude, fit, kind),
             Command::Check(settings) => {
                 listing = None;
-                (settings, false, vec![], String::new(), Default::default())
+                let (fit, kind) = Default::default();
+                (settings, false, vec![], String::new(), fit, kind)
             }
         };
         if !settings.configured() || !valid_url(&settings.url) {
@@ -643,6 +709,40 @@ fn worker(cache: &Path, commands: &mpsc::Receiver<Command>, events: &mpsc::Sende
             let _ = events.send(Event::Listed(Ok(catalog.clone())));
             continue;
         }
+        // Experimental video background: Videos always, Both about half of the time.
+        let videos = catalog.chosen_videos(&selection);
+        let want_video = match kind {
+            BackgroundType::Pictures => false,
+            BackgroundType::Videos => true,
+            BackgroundType::Both => {
+                crate::wallpaper_cycle::coin() || catalog.chosen(&selection).is_empty()
+            }
+        };
+        if want_video && !videos.is_empty() {
+            let names: Vec<String> = videos.iter().map(|path| path.to_string()).collect();
+            let path = crate::wallpaper_cycle::shuffle(&names, &mut video_bag, &last)
+                .unwrap_or_else(|| names[0].clone());
+            let _ = std::fs::write(
+                cache.join(VIDEO_SHUFFLE_FILE),
+                video_bag.join(
+                    "
+",
+                ),
+            );
+            eprintln!("Luma NAS: video {path}");
+            last = path.clone();
+            let _ = events.send(Event::Video {
+                url: media_url(&settings, &path),
+                name: path,
+            });
+            continue;
+        }
+        if want_video && kind == BackgroundType::Videos {
+            let _ = events.send(Event::Failed(
+                "No MP4, MKV, MOV or WebM videos were found in the chosen NAS folders.".into(),
+            ));
+            continue;
+        }
         let files = catalog.chosen(&selection);
         if files.is_empty() {
             let _ = events.send(Event::Failed(if catalog.pictures.is_empty() {
@@ -652,11 +752,15 @@ fn worker(cache: &Path, commands: &mpsc::Receiver<Command>, events: &mpsc::Sende
             }));
             continue;
         }
-        let mut index = random_index(files.len());
-        if files.len() > 1 && (files[index] == last || files[index] == exclude) {
-            index = (index + 1) % files.len();
-        }
-        let path = files[index].to_owned();
+        // Shuffle bag, kept in the cache folder: every picture once before any repeats.
+        let names: Vec<String> = files.iter().map(|path| path.to_string()).collect();
+        let current = if exclude.is_empty() { &last } else { &exclude };
+        let Some(path) = crate::wallpaper_cycle::shuffle(&names, &mut bag, current)
+            .or_else(|| names.first().cloned())
+        else {
+            continue;
+        };
+        let _ = std::fs::write(cache.join(SHUFFLE_FILE), bag.join("\n"));
         let result = download(&agent, &settings, &url_of(&settings, &path))
             .and_then(|bytes| crate::wallpapers::prepare_remote(cache, &bytes, fit));
         match result {
@@ -923,6 +1027,7 @@ mod tests {
             selection: vec!["Photos/".into()],
             exclude: String::new(),
             fit: Default::default(),
+            kind: Default::default(),
         });
         match service
             .receiver

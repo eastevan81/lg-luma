@@ -110,6 +110,7 @@ fn remote_input_icon_picker_saves_resets_and_restores_its_parent() {
         state.focus = Target::InputMode(id.clone());
         state.activate();
         state.direction(Direction::Down, &controls(&state));
+        state.direction(Direction::Down, &controls(&state));
         assert_eq!(state.focus, Target::InputRename);
         state.direction(Direction::Down, &controls(&state));
         if renamed {
@@ -139,14 +140,20 @@ fn remote_input_icon_picker_saves_resets_and_restores_its_parent() {
         assert!(selected.rect.y + selected.rect.h <= 1080.);
         assert!(state.scroll > 0.);
         assert_eq!(state.activate(), vec![Effect::Save]);
-        assert_eq!(state.preferences.input_icon(&id), Some("xbox"));
+        assert_eq!(
+            state.preferences.input_icon(&id),
+            Some(INPUT_ICONS[INPUT_ICONS.len() - 1].0)
+        );
         assert_eq!(state.subpage, Some(Subpage::Input(id.clone())));
         assert_eq!(state.focus, Target::InputIcon);
         state.activate();
         assert_eq!(state.focus, Target::Choice(INPUT_ICONS.len()));
         assert!(state.back().is_empty());
         assert_eq!(state.focus, Target::InputIcon);
-        assert_eq!(state.preferences.input_icon(&id), Some("xbox"));
+        assert_eq!(
+            state.preferences.input_icon(&id),
+            Some(INPUT_ICONS[INPUT_ICONS.len() - 1].0)
+        );
         state.activate();
         state.pointer_focus(Target::Choice(0));
         assert_eq!(state.activate(), vec![Effect::Save]);
@@ -317,6 +324,8 @@ fn steam_input_icon_detects_device_labels_and_supports_picker_overrides() {
 #[test]
 fn input_icon_optical_sizes_preserve_centering_label_gap_and_pill_padding() {
     let mut state = ready();
+    // Home shows inputs in the dock; the header pills remain on the Apps page.
+    state.open(1);
     let id = state.inventory.inputs[0].id.clone();
     state.preferences.set_input_name(&id, "Device");
     for (icon, _) in INPUT_ICONS {

@@ -19,6 +19,10 @@ pub const SECTION_COUNT: usize = 7;
 pub const ACCENT_FOCUS_ROW: usize = 30;
 pub const ACCENT_NAV_ROW: usize = 31;
 pub const ACCENT_HEADLINE_ROW: usize = 32;
+/// Appearance rows: widget shadow style and strength, render resolution.
+pub const WIDGET_SHADOW_ROW: usize = 33;
+pub const SHADOW_STRENGTH_ROW: usize = 34;
+pub const RESOLUTION_ROW: usize = 35;
 /// System rows: phone setup (Home Assistant, NAS) and delete all data.
 pub const PHONE_SETUP_ROW: usize = 40;
 pub const RESET_ROW: usize = 41;
@@ -52,6 +56,8 @@ pub const HOME_TILE_WIDTH: f32 = 270.;
 pub const HOME_TILE_PITCH: f32 = 296.4;
 pub const HOME_DOCK_SLOTS: usize = 6;
 pub const HOME_DOCK_PADDING: f32 = 24.;
+/// Space for the line between the favorites and the input tiles in the dock.
+pub const DOCK_DIVIDER: f32 = 26.4;
 pub const BACKGROUND_FADE: f32 = 0.4;
 pub const CYCLE_FADE: f32 = 1.6;
 
@@ -163,6 +169,8 @@ pub enum Target {
     NextWallpaper,
     /// Backgrounds › Picture fit: Fill, Fit or Stretch for NAS pictures that are not 16:9.
     WallpaperFit,
+    /// Backgrounds page: pictures, videos (experimental) or both.
+    BackgroundType,
     /// Backgrounds › Dimming: how strongly the gradient darkens the picture.
     WallpaperDim,
     /// NAS browser: Folders or All pictures.
@@ -401,6 +409,8 @@ pub struct State {
     /// NAS pictures whose preview is in the cache, with the preview's file.
     pub nas_previews: std::collections::HashMap<String, String>,
     pub nas_busy: bool,
+    /// The NAS video playing as the background (experimental), by its NAS path.
+    pub video: Option<String>,
     pub ha: crate::home_assistant::HaState,
     pub phone_setup: Option<Result<crate::companion::Session, String>>,
     /// Effects for workers the generic effect handler does not own (NAS, reset).
@@ -474,6 +484,7 @@ impl State {
             nas_error: None,
             nas_previews: std::collections::HashMap::new(),
             nas_busy: false,
+            video: None,
             ha: crate::home_assistant::HaState::default(),
             phone_setup: None,
             deferred: vec![],
@@ -781,12 +792,9 @@ impl State {
     }
 
     pub fn dock_y(&self) -> f32 {
-        let home_y = match self.preferences.app_drawer_style {
-            // Leave 57.6px below the glass, with room for the 24px app-row peek.
-            crate::model::AppDrawerStyle::Tvos => 844.,
-            // Leave 48 logical pixels below the glass, including its 24px card padding.
-            crate::model::AppDrawerStyle::Minimal => 853.6,
-        };
+        // Leave 35 px below the glass (its 24 px card padding included); the drawer's
+        // first row stays below the screen edge until the drawer opens.
+        let home_y = 1080. - 35. - 24. - 154.4;
         home_y - (home_y - 164.8) * self.drawer_progress()
     }
 
@@ -850,23 +858,31 @@ impl State {
             .collect()
     }
 
-    /// Backfill the six visible dock slots without changing saved favorites.
+    /// The favorites in the dock: only the chosen ones, the dock shrinks to fit them.
     pub fn dock_apps(&self) -> Vec<&App> {
-        let mut apps = self.favorite_apps();
-        if apps.len() < HOME_DOCK_SLOTS {
-            let mut remaining: Vec<_> = self
-                .inventory
-                .apps
-                .iter()
-                .filter(|app| {
-                    !self.preferences.hidden.contains(&app.id)
-                        && !apps.iter().any(|pinned| pinned.id == app.id)
-                })
-                .collect();
-            remaining.sort_by_cached_key(|app| self.preferences.app_sort_key(app));
-            apps.extend(remaining.into_iter().take(HOME_DOCK_SLOTS - apps.len()));
+        self.favorite_apps()
+    }
+
+    /// Inputs shown as tiles after the favorites on Home: switched on, not hidden from Home.
+    pub fn dock_inputs(&self) -> Vec<&crate::model::Input> {
+        if self.page != Page::Home {
+            return vec![];
         }
-        apps
+        self.inventory
+            .inputs
+            .iter()
+            .filter(|input| self.preferences.input_on_home(input))
+            .collect()
+    }
+
+    /// Width the input tiles add to the dock: a divider, then one tile per input.
+    pub fn dock_inputs_width(&self) -> f32 {
+        let count = self.dock_inputs().len();
+        if count == 0 {
+            0.
+        } else {
+            DOCK_DIVIDER + count as f32 * HOME_TILE_PITCH
+        }
     }
 
     pub fn content_viewport(&self) -> Rect {
@@ -902,14 +918,16 @@ impl State {
     pub fn favorites_viewport(&self) -> Rect {
         // dock_apps backfills from all visible apps. For pointer/wheel events we
         // only need the number of occupied slots, not their sorted order.
-        let slots = self
-            .inventory
-            .apps
-            .iter()
-            .filter(|app| !self.preferences.hidden.contains(&app.id))
-            .take(HOME_DOCK_SLOTS)
-            .count();
-        self.dock_viewport_for(slots)
+        self.dock_viewport_for(self.dock_apps().len().min(HOME_DOCK_SLOTS))
+    }
+
+    /// Left and right edge of the favorites' tiles inside the dock card.
+    pub fn home_strip(&self) -> (f32, f32) {
+        let card = self.dock_viewport_for(HOME_DOCK_SLOTS);
+        (
+            card.x + HOME_DOCK_PADDING,
+            card.x + card.w - HOME_DOCK_PADDING,
+        )
     }
 
     pub fn dock_viewport_for(&self, count: usize) -> Rect {
@@ -920,8 +938,16 @@ impl State {
             // Retain the six-slot viewport for overflow and the loading/empty UI.
             HOME_STRIP_RIGHT - HOME_STRIP_LEFT
         };
+        // Input tiles follow the favorites; the whole card stays centred. With inputs, the
+        // favorites keep as many whole tiles as fit in the six-slot width and scroll the rest.
+        let extra = self.dock_inputs_width();
+        let room = HOME_STRIP_RIGHT - HOME_STRIP_LEFT - extra;
+        let fitting = ((room + HOME_TILE_PITCH - HOME_TILE_WIDTH) / HOME_TILE_PITCH)
+            .floor()
+            .max(1.);
+        let tiles = tiles.min(HOME_TILE_WIDTH + (fitting - 1.) * HOME_TILE_PITCH);
         let width = tiles + 2. * HOME_DOCK_PADDING;
-        Rect::new((1920. - width) / 2., content.y, width, content.h)
+        Rect::new((1920. - width - extra) / 2., content.y, width, content.h)
     }
 
     pub fn apps_viewport(&self) -> Rect {
@@ -1056,7 +1082,8 @@ impl State {
         } else {
             (count - 1) as f32 * HOME_TILE_PITCH + HOME_TILE_WIDTH
         };
-        let max = (content - (HOME_STRIP_RIGHT - HOME_STRIP_LEFT)).max(0.);
+        let (left, right) = self.home_strip();
+        let max = (content - (right - left)).max(0.);
         let next = (self.home_scroll + delta).clamp(0., max);
         if next != self.home_scroll {
             self.home_scroll = next;
@@ -1153,11 +1180,14 @@ impl State {
             self.focus = self.first_content();
         }
         if let Target::Input(id) = &self.focus
-            && !self
-                .inventory
-                .inputs
-                .iter()
-                .any(|input| &input.id == id && self.preferences.input_visible(input))
+            && !self.inventory.inputs.iter().any(|input| {
+                &input.id == id
+                    && if self.page == Page::Home && self.overlay.is_none() {
+                        self.preferences.input_on_home(input)
+                    } else {
+                        self.preferences.input_visible(input)
+                    }
+            })
         {
             self.focus = self.first_input_target();
         }
@@ -1203,6 +1233,10 @@ impl State {
     }
 
     pub fn first_input_target(&self) -> Target {
+        // On Home the inputs sit in the dock, not in the top row.
+        if self.page == Page::Home {
+            return Target::SettingsMenu;
+        }
         self.inventory
             .inputs
             .iter()
@@ -1240,10 +1274,11 @@ impl State {
             if (self.page == Page::Home && matches!(self.focus, Target::App(_)))
                 || matches!(self.focus, Target::DockApp(_))
             {
-                if control.rect.x < HOME_STRIP_LEFT {
-                    self.home_scroll += control.rect.x - HOME_STRIP_LEFT;
-                } else if control.rect.x + control.rect.w > HOME_STRIP_RIGHT {
-                    self.home_scroll += control.rect.x + control.rect.w - HOME_STRIP_RIGHT;
+                let (left, right) = self.home_strip();
+                if control.rect.x < left {
+                    self.home_scroll += control.rect.x - left;
+                } else if control.rect.x + control.rect.w > right {
+                    self.home_scroll += control.rect.x + control.rect.w - right;
                 }
             }
             if matches!(
@@ -1336,11 +1371,17 @@ impl State {
             .filter(|id| self.deleting_wallpaper.as_deref() != Some(*id))
             .map(str::to_owned)
             .collect();
-        let next = crate::wallpaper_cycle::random(&ids, &self.preferences.background);
+        let current = self.preferences.background.clone();
+        let next = crate::wallpaper_cycle::shuffle(
+            &ids,
+            &mut self.preferences.shown_backgrounds,
+            &current,
+        );
         self.preferences.wallpaper_changed = now;
         let Some(id) = next else {
             return false;
         };
+        self.video = None;
         self.wallpaper_pending = Some((Instant::now(), "TV", String::new()));
         if self.preferences.reduced_motion {
             self.previous_background = None;
@@ -1360,6 +1401,8 @@ impl State {
         let nas = self.preferences.webdav.configured()
             && !self.nas_busy
             && match self.preferences.wallpaper_source {
+                // Videos come only from the NAS.
+                _ if self.preferences.background_type.videos() => true,
                 WallpaperSource::Tv => false,
                 WallpaperSource::Nas => true,
                 WallpaperSource::Mixed => {
@@ -1379,9 +1422,21 @@ impl State {
         }
     }
 
+    /// A NAS video started playing on the TV's video plane: show it instead of a picture.
+    pub fn video_ready(&mut self, name: String) {
+        self.nas_busy = false;
+        self.previous_background = None;
+        self.video = Some(name.clone());
+        if let Some((started, source, _)) = self.wallpaper_pending.take() {
+            self.wallpaper_pending = Some((started, source, name));
+        }
+        self.dirty = true;
+    }
+
     /// A NAS picture is ready: show it.
     pub fn nas_ready(&mut self, item: crate::wallpapers::Wallpaper, name: String) {
         self.nas_busy = false;
+        self.video = None;
         let id = item.id.clone();
         self.nas_wallpapers
             .retain(|known| known.directory.exists() && known.id != id);
@@ -1951,15 +2006,21 @@ impl State {
                     return vec![];
                 }
             }
-            if matches!(
-                self.focus,
-                Target::Input(_) | Target::InputsMenu | Target::SettingsMenu
-            ) {
+            // On Home, inputs are dock tiles (handled below), not header pills.
+            let dock_input = self.page == Page::Home && matches!(self.focus, Target::Input(_));
+            if !dock_input
+                && matches!(
+                    self.focus,
+                    Target::Input(_) | Target::InputsMenu | Target::SettingsMenu
+                )
+            {
                 let mut targets: Vec<_> = self
                     .inventory
                     .inputs
                     .iter()
-                    .filter(|input| self.preferences.input_visible(input))
+                    .filter(|input| {
+                        self.page != Page::Home && self.preferences.input_visible(input)
+                    })
                     .map(|input| Target::Input(input.id.clone()))
                     .collect();
                 targets.push(Target::SettingsMenu);
@@ -2033,12 +2094,56 @@ impl State {
                 }
                 return vec![];
             }
+            // An input tile in the dock: Left/Right through the inputs, then back to the apps.
+            if self.page == Page::Home
+                && self.overlay.is_none()
+                && let Target::Input(id) = &self.focus
+                && let Some(index) = self.dock_inputs().iter().position(|input| &input.id == id)
+            {
+                let inputs: Vec<_> = self.dock_inputs().iter().map(|i| i.id.clone()).collect();
+                let apps: Vec<_> = self.apps().iter().map(|a| a.id.clone()).collect();
+                match direction {
+                    Direction::Left if index > 0 => {
+                        self.focus(Target::Input(inputs[index - 1].clone()), controls)
+                    }
+                    Direction::Left => match apps.last() {
+                        Some(id) => self.focus(Target::App(id.clone()), controls),
+                        None => {
+                            self.focus(Target::Input(inputs[inputs.len() - 1].clone()), controls)
+                        }
+                    },
+                    Direction::Right if index + 1 < inputs.len() => {
+                        self.focus(Target::Input(inputs[index + 1].clone()), controls)
+                    }
+                    Direction::Right => match apps.first() {
+                        Some(id) => self.focus(Target::App(id.clone()), controls),
+                        None => self.focus(Target::Input(inputs[0].clone()), controls),
+                    },
+                    Direction::Up => self.focus(Target::SettingsMenu, controls),
+                    Direction::Down if self.drawer_apps().is_empty() => {}
+                    Direction::Down => {
+                        self.open(1);
+                        self.focus = self.first_content();
+                    }
+                }
+                return vec![];
+            }
             if self.page == Page::Home
                 && let Target::App(id) = &self.focus
             {
                 let apps = self.apps();
                 if let Some(index) = apps.iter().position(|app| &app.id == id) {
                     match direction {
+                        Direction::Right
+                            if index + 1 == apps.len() && !self.dock_inputs().is_empty() =>
+                        {
+                            let id = self.dock_inputs()[0].id.clone();
+                            self.focus(Target::Input(id), controls);
+                        }
+                        Direction::Left if index == 0 && !self.dock_inputs().is_empty() => {
+                            let id = self.dock_inputs().last().unwrap().id.clone();
+                            self.focus(Target::Input(id), controls);
+                        }
                         Direction::Left | Direction::Right => {
                             let next = if matches!(direction, Direction::Left) {
                                 (index + apps.len() - 1) % apps.len()
@@ -2148,6 +2253,7 @@ impl State {
                     Some(Subpage::Language) => Language::ALL.len(),
                     Some(Subpage::DateFormat) => crate::model::DateFormat::ALL.len(),
                     Some(Subpage::GreetingStyle) => crate::greetings::GreetingStyle::ALL.len(),
+                    Some(Subpage::Input(_)) => 4,
                     Some(Subpage::HaEntity(_)) => self.ha.entities.len().max(1),
                     _ => 3,
                 };
@@ -2460,7 +2566,10 @@ impl State {
                 }
                 return vec![];
             }
-            if matches!(self.focus, Target::WallpaperFit | Target::WallpaperDim) {
+            if matches!(
+                self.focus,
+                Target::WallpaperFit | Target::WallpaperDim | Target::BackgroundType
+            ) {
                 match (self.focus.clone(), direction) {
                     (Target::WallpaperFit, Direction::Up) => {
                         self.focus(Target::WallpaperSource, controls)
@@ -2476,6 +2585,15 @@ impl State {
                     }
                     (Target::WallpaperDim, Direction::Left) => {
                         self.focus(Target::WallpaperFit, controls)
+                    }
+                    (Target::WallpaperDim, Direction::Right) => {
+                        self.focus(Target::BackgroundType, controls)
+                    }
+                    (Target::BackgroundType, Direction::Left) => {
+                        self.focus(Target::WallpaperDim, controls)
+                    }
+                    (Target::BackgroundType, Direction::Up) => {
+                        self.focus(Target::NextWallpaper, controls)
                     }
                     _ => {}
                 }
@@ -2601,14 +2719,15 @@ impl State {
             return vec![];
         };
         let (x, y) = current.rect.center();
+        let (strip_left, strip_right) = self.home_strip();
         let next = controls
             .iter()
             .filter(|candidate| candidate.target != self.focus)
             .filter(|candidate| {
                 self.page != Page::Home
                     || !matches!(candidate.target, Target::App(_))
-                    || (candidate.rect.x >= HOME_STRIP_LEFT - 0.1
-                        && candidate.rect.x + candidate.rect.w <= HOME_STRIP_RIGHT + 0.1)
+                    || (candidate.rect.x >= strip_left - 0.1
+                        && candidate.rect.x + candidate.rect.w <= strip_right + 0.1)
             })
             .filter_map(|candidate| {
                 // Header controls never steal an Up route from the active tab.
@@ -3154,6 +3273,19 @@ impl State {
                 }
                 return self.pick_wallpaper(unix_now());
             }
+            Target::BackgroundType => {
+                let kind = self.preferences.background_type.next();
+                self.preferences.background_type = kind;
+                self.dirty = true;
+                let mut effects = vec![Effect::Save];
+                if !kind.videos() && self.video.is_some() {
+                    self.video = None;
+                    effects.extend(self.pick_wallpaper(unix_now()));
+                } else if kind.videos() && self.preferences.webdav.configured() && !self.nas_busy {
+                    effects.extend(self.pick_wallpaper(unix_now()));
+                }
+                return effects;
+            }
             Target::WallpaperFit => {
                 self.preferences.wallpaper_fit = self.preferences.wallpaper_fit.next();
                 self.dirty = true;
@@ -3672,6 +3804,19 @@ impl State {
                     ACCENT_HEADLINE_ROW => {
                         self.preferences.accent.use_headline = !self.preferences.accent.use_headline
                     }
+                    WIDGET_SHADOW_ROW => {
+                        self.preferences.widget_shadow = self.preferences.widget_shadow.next()
+                    }
+                    SHADOW_STRENGTH_ROW => {
+                        if !self.preferences.widget_shadow.has_strength() {
+                            return vec![];
+                        }
+                        self.preferences.widget_shadow_strength =
+                            self.preferences.widget_shadow_strength.next()
+                    }
+                    RESOLUTION_ROW => {
+                        self.preferences.resolution_4k = !self.preferences.resolution_4k
+                    }
                     14 => {
                         self.preferences.show_drawer_app_names =
                             !self.preferences.show_drawer_app_names
@@ -3847,6 +3992,7 @@ impl State {
                     InputMode::On => 0,
                     InputMode::Off => 1,
                     InputMode::Auto => 2,
+                    InputMode::NotHome => 3,
                 });
             }
             Target::Choice(index) => {
@@ -3933,7 +4079,12 @@ impl State {
                     Some(Subpage::Input(id)) => {
                         self.preferences.input_modes.insert(
                             id,
-                            [InputMode::On, InputMode::Off, InputMode::Auto][index.min(2)],
+                            [
+                                InputMode::On,
+                                InputMode::Off,
+                                InputMode::Auto,
+                                InputMode::NotHome,
+                            ][index.min(3)],
                         );
                     }
                     Some(Subpage::Temperature) => {

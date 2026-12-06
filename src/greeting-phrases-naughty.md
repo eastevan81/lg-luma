@@ -1,94 +1,140 @@
 ## clear_nice
 
-- Hey sexy, the sun is out. — You should go out and show it some competition.
-- Gorgeous weather, gorgeous you. — Go outside and make the sun jealous.
-- Sun's out, babe. — Wear something that gets you noticed.
-- Even the sky is flirting. — Go out and flirt back.
-- Perfect weather for trouble. — The good kind. Go find some.
+- Sun's out, handsome. — Go enjoy it. You look good in sunshine.
+- Gorgeous day, handsome. — Almost as nice as your smile.
+- Blue skies, cutie. — Go outside and let the sun admire you.
+- Perfect weather for a walk. — Take me along in your thoughts.
+- The sun came out for you. — I can't blame it, handsome.
+- What a lovely day. — You deserve every bit of it, handsome.
+- Sunshine suits you. — Go out and show it off.
 
 ## chilly
 
-- A bit nippy, sexy. — Good excuse to borrow someone's jacket.
-- Chilly out, hot in here. — Guess who's the reason.
-- Fresh air, babe. — Rosy cheeks look good on you.
-- Jacket weather, gorgeous. — Wear it open. Live a little.
+- A bit chilly, handsome. — Grab a jacket. You look great in one.
+- Fresh out there, cutie. — Rosy cheeks look good on you.
+- Jacket weather, handsome. — Wear the nice one. For me.
+- Cool breeze today. — Good thing you're so warm-hearted.
+- A little nippy out. — Zip up, handsome. I worry about you.
+- Sweater weather, cutie. — You always look cosy in one.
+- Crisp air, handsome. — A brisk walk and you'll glow.
 
 ## cold
 
-- Baby, it's cold outside. — Find someone warm to cuddle.
-- Cold out there, hot stuff. — Stay in and turn the heat up.
-- Brrr, gorgeous. — Body heat is free, you know.
-- Too cold to go out. — Too cute to stay alone.
+- Brrr, it's cold, handsome. — Wear your warm jacket. I like you healthy.
+- Cold out there, cutie. — Hat, scarf, gloves. And that smile.
+- Freezing today, handsome. — Hot coffee first. You've earned it.
+- Proper cold outside. — Bundle up. I want you back in one piece.
+- It's cold, handsome. — Good thing you warm up every room.
+- Chilly fingers today. — Keep them in your pockets, cutie.
+- Cold hands, handsome? — Warm drink first, then the world.
 
 ## frost
 
-- Frosty out, steamy in. — You know which one I'd pick.
-- Below zero, babe. — Good thing you're hot.
-- Frozen outside. — Warm hands, warm heart, warm bed.
-- Ice outside, fire inside. — Stay in, sexy.
+- Frosty morning, handsome. — Careful on the ice. I need you upright.
+- Below zero, cutie. — Wrap up warm before you go.
+- Frost on the windows. — Scrape the car, then come back for tea.
+- Ice outside, handsome. — Walk slowly and look good doing it.
+- Everything's frozen. — Except my crush on you, handsome.
+- Frozen out there, cutie. — Warm gloves on, please. For me.
+- Frost on the grass, cutie. — Pretty, just like your morning face.
 
 ## hot
 
-- Hot outside, hotter in here. — And we both know why.
-- It's steamy, sexy. — Less clothes, more ice cream.
-- The sun has a crush on you. — Wear sunscreen, play hard to get.
-- Too hot to handle. — The weather, and you.
+- Hot one today. — Stay cool, handsome. Don't forget your sunglasses.
+- It's hot, handsome. — Drink water. I mean it.
+- Scorching out there, cutie. — Find some shade and stay sweet.
+- Summer heat, handsome. — Ice cream counts as self-care.
+- Hot day, cool you. — Somehow you make it look easy.
+- Sunscreen, handsome. — I'd like that face to stay perfect.
+- Heatwave, cutie. — Stay cool. You're hot enough already.
 
 ## cloudy
 
-- Grey sky, bright you. — You're the sunshine today.
-- Cloudy out, babe. — Perfect weather for staying in bed.
-- No sun today. — Lucky you're here to look at.
-- Grey and lazy. — Cuddle weather, officially.
+- Grey skies, handsome. — Good thing your smile brightens things up.
+- Cloudy today, cutie. — You're the bright spot anyway.
+- A bit grey out. — Not you, though. You're lovely.
+- Clouds all over, handsome. — Bring the sunshine yourself.
+- Overcast and calm. — Perfect for a cosy coffee, cutie.
+- No sun today. — I'll just look at you instead, handsome.
+- Grey and quiet, handsome. — A perfect day to be lazy together.
 
 ## rain
 
-- It's raining, sexy. — Wet weather, warm blankets.
-- Get wet or stay in? — Both sound tempting.
-- Rain on the windows. — Candles, wine, something cosy.
-- Dripping out there, babe. — Stay in. I'll keep you company.
+- Rainy day, cutie. — Good thing your smile brightens it up.
+- It's raining, handsome. — Take an umbrella. Wet socks aren't cute.
+- Rain all day, handsome. — Cosy blanket and a good film?
+- Showers outside. — Stay dry, cutie. I'm thinking of you.
+- Rain on the windows. — Perfect day for tea and daydreams.
+- Drizzly out there, handsome. — You still look great with wet hair.
+- Puddles everywhere, cutie. — Jump in one for me.
 
 ## thunder
 
-- Thunder and lightning. — Not as electric as you, though.
-- Stormy out, sexy. — Hold someone tight tonight.
-- The sky is getting wild. — So can you. Indoors.
+- Thunder outside, handsome. — Stay in. I'll feel safer knowing you're cosy.
+- Stormy skies, cutie. — Unplug the gadgets and relax.
+- Lightning tonight. — Not as electric as you, handsome.
+- Big storm, handsome. — Stay indoors and stay sweet.
+- Thunder rolling in. — Good excuse for a quiet night, cutie.
+- Wild weather, handsome. — Keep your head down and your smile up.
+- Storm outside, cutie. — Candles, tea and a good playlist.
 
 ## snow
 
-- Snow day, babe. — Snuggle up, it's mandatory.
-- Let it snow, gorgeous. — Hot chocolate and hotter company.
-- White outside. — Warm, fuzzy and flirty inside.
-- Snowed in with you? — Sounds like a plan.
+- It's snowing, handsome. — Go out and make a snowman for me.
+- Snow day, cutie. — Hot chocolate. Marshmallows. You.
+- Fresh snow outside. — Boots on, handsome. Careful out there.
+- Snowflakes everywhere. — You look cute with snow in your hair.
+- White outside, handsome. — Drive slowly and come home safe.
+- Snow is falling. — Perfect day for a cosy afternoon, cutie.
+- Winter wonderland, handsome. — Scarf on. You look adorable in it.
 
 ## wind
 
-- Windy out, sexy. — Your hair still looks amazing.
-- Blowing hard out there. — Hold on to something. Or someone.
-- Wild winds, babe. — Stay in and blow me a kiss instead.
+- Windy out, handsome. — Hold on to your hat.
+- Breezy day, cutie. — The windswept look suits you.
+- Strong wind today. — Careful out there, handsome.
+- Wind's picking up. — Zip your jacket. I worry, you know.
+- Blustery outside. — Your hair will look great anyway, handsome.
+- Gusty weather, cutie. — Stay grounded. I like you here.
+- Windy and wild, handsome. — Just like my heart when you smile.
 
 ## fog
 
-- Foggy out, babe. — Mysterious. Just like you.
-- Can't see a thing. — Good, nobody will see you sneak out.
-- Misty and moody. — A little secretive. I like it.
+- Foggy out, handsome. — Drive slowly and come home safe.
+- Thick fog, cutie. — Can't see a thing, but I still see you.
+- Misty morning. — Mysterious looks good on you, handsome.
+- Fog everywhere, handsome. — Headlights on, please.
+- Hazy day, cutie. — Stay close to the things you love.
+- The world is blurry. — You're still the clearest thing in it.
+- Foggy and soft, handsome. — Take it slow today.
 
 ## night
 
-- Late night, sexy. — Sweet dreams. Make them naughty.
-- The night is young, babe. — And so are you.
-- Bedtime, gorgeous. — Don't keep the pillow waiting.
+- Getting late, handsome. — Sleep well. Dream of something nice.
+- Late night, cutie. — Time to rest those pretty eyes.
+- Still up, handsome? — Get some sleep. You need it.
+- Night owl, are we? — Go to bed, cutie. Tomorrow's yours.
+- The stars are out. — Almost as bright as you, handsome.
+- Quiet night, handsome. — One more episode, then sleep. Promise?
+- Sweet dreams soon. — I hope I'm in them, cutie.
 
 ## still
 
-- Still cold, sexy. — Day {N}. Still need a cuddle buddy.
-- Still raining, babe. — Day {N}. Still not getting out of bed.
-- Still grey out. — You're still the best view.
-- Still hot, still you. — Day {N}. Can't tell who's hotter.
+- Still cold out, handsome. — Day {N}. Keep that jacket close.
+- Still raining, cutie. — Day {N}. Your smile is my sunshine.
+- Still grey out there. — You're still my bright spot, handsome.
+- Still hot, handsome. — Day {N}. Keep drinking water.
+- Still cold, cutie. — Day {N}. Warm tea and warm thoughts.
+- Still raining, handsome. — Day {N}. Umbrella by the door.
+- Still grey, cutie. — Day {N}. The sun will be back soon.
+- Still hot and sunny. — Day {N}. Shade and sunglasses, handsome.
 
 ## change
 
-- Weather's being a tease. — It was {old} an hour ago.
-- Mood swing, babe. — {old} → {new}.
-- Hot and cold, just like us. — Dress for anything.
-- It got colder, sexy. — {delta}° down. Come closer.
+- The weather changed, handsome. — It was {old} an hour ago.
+- Surprise outside, cutie. — {old} → {new}.
+- Changeable skies today. — Bring layers, handsome.
+- It got colder, handsome. — {delta}° down. Wrap up warm.
+- A bit colder now, cutie. — {delta}° down. Jacket on.
+- Something new out there. — {old} → {new}. Stay sweet.
+- Different weather now. — It was {old}. You still look great.

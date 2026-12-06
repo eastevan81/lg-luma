@@ -7,7 +7,7 @@ use crate::{
     },
     renderer::{Color, Draw, TextStyle, WHITE},
     state::{
-        APPS_COLUMNS, APPS_SECTION, Control, DRAWER_NAME_HEIGHT, DRAWER_NAME_TOP,
+        APPS_COLUMNS, APPS_SECTION, Control, DOCK_DIVIDER, DRAWER_NAME_HEIGHT, DRAWER_NAME_TOP,
         HOME_DOCK_PADDING, HOME_DOCK_SLOTS, HOME_TILE_PITCH, HOME_TILE_WIDTH, INPUTS_SECTION, KEYS,
         Overlay, Page, Rect, SYSTEM_SECTION, State, Subpage, TV_INPUT_ROW, Target, TextField,
         TvInput, WIDGETS_SECTION,
@@ -627,7 +627,9 @@ pub fn scene(state: &State, assets: &Assets, now: OffsetDateTime) -> Scene {
             )
         });
     };
-    if let Some((previous, start)) = &state.previous_background {
+    if state.video.is_some() {
+        // The video plays beneath the transparent window: no picture on top of it.
+    } else if let Some((previous, start)) = &state.previous_background {
         background(&mut out, previous, 1.);
         let alpha = (start.elapsed().as_secs_f32() / state.background_fade).min(1.);
         background(&mut out, &state.preferences.background, alpha);
@@ -817,7 +819,8 @@ fn header(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) 
         .inventory
         .inputs
         .iter()
-        .filter(|input| state.preferences.input_visible(input))
+        // On Home the inputs are tiles in the dock instead.
+        .filter(|input| state.page != Page::Home && state.preferences.input_visible(input))
         .collect();
     let available = 1836. - clock_width - 32. - 84.;
     let max_width = ((available - inputs.len().saturating_sub(1) as f32 * 10.)
@@ -1409,8 +1412,10 @@ fn brand_mark(out: &mut Scene, assets: &Assets, app: &App, rect: Rect, language:
 
 fn home(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) {
     home_widgets(out, state, assets, now);
+    // No peek of the drawer's first row below the dock: it is drawn only while the drawer
+    // opens or closes.
     let peek = state.preferences.app_drawer_style == crate::model::AppDrawerStyle::Tvos;
-    if peek || state.drawer_visibility > 0. {
+    if state.drawer_visibility > 0. {
         let controls = out.controls.len();
         let start = out.draw.len();
         library_grid(out, state, assets);
@@ -1423,12 +1428,15 @@ fn home(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) {
     favorites_dock(out, state, assets);
 }
 
+/// Top of the Home widget grid: the first row starts level with the clock.
+const HOME_GRID_TOP: f32 = 64.;
+
 fn home_grid_cell_rect(position: WidgetPosition) -> Rect {
     let width = (1752. - (HOME_GRID_COLUMNS - 1) as f32 * 24.) / HOME_GRID_COLUMNS as f32;
     let height = (584. - (HOME_GRID_ROWS - 1) as f32 * 24.) / HOME_GRID_ROWS as f32;
     Rect::new(
         84. + f32::from(position.column) * (width + 24.),
-        188. + f32::from(position.row) * (height + 24.),
+        HOME_GRID_TOP + f32::from(position.row) * (height + 24.),
         width,
         height,
     )
@@ -1461,132 +1469,143 @@ fn configured_widget_rect(state: &State, widget: HomeWidget, position: WidgetPos
 
 fn home_widgets(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) {
     let start = out.draw.len();
-    let language = state.preferences.language;
     for widget in state.preferences.widgets() {
-        let cell = configured_widget_rect(state, widget, state.preferences.widget_position(widget));
-        if !state.preferences.has_widget(widget) {
-            continue;
-        }
-        if matches!(widget.kind(), HomeWidget::Crypto | HomeWidget::Stocks) {
-            market_widget(out, state, assets, widget, cell);
-            continue;
-        }
-        if widget.kind() == HomeWidget::Weather {
-            let config = state.preferences.weather_settings(widget);
-            if config.small
-                || (config.style == crate::model::WeatherStyle::OneLine
-                    && config
-                        .location
-                        .as_ref()
-                        .and_then(|place| state.widget_weather(widget).reading(place))
-                        .is_none())
-            {
-                small_weather(out, state, assets, cell, widget);
-                continue;
-            }
-            let mut summary = weather_summary_layout(state, assets, widget);
-            if state.preferences.weather_settings(widget).style
-                == crate::model::WeatherStyle::OneLine
-                && state
-                    .preferences
-                    .weather_settings(widget)
+        let begin = out.draw.len();
+        home_widget(out, state, assets, now, widget);
+        widget_shadow(out, state, begin);
+    }
+    out.fade(start, 1. - state.drawer_progress(), 1.);
+}
+
+fn home_widget(
+    out: &mut Scene,
+    state: &State,
+    assets: &Assets,
+    now: OffsetDateTime,
+    widget: HomeWidget,
+) {
+    let language = state.preferences.language;
+    let cell = configured_widget_rect(state, widget, state.preferences.widget_position(widget));
+    if !state.preferences.has_widget(widget) {
+        return;
+    }
+    if matches!(widget.kind(), HomeWidget::Crypto | HomeWidget::Stocks) {
+        market_widget(out, state, assets, widget, cell);
+        return;
+    }
+    if widget.kind() == HomeWidget::Weather {
+        let config = state.preferences.weather_settings(widget);
+        if config.small
+            || (config.style == crate::model::WeatherStyle::OneLine
+                && config
                     .location
                     .as_ref()
                     .and_then(|place| state.widget_weather(widget).reading(place))
-                    .is_some()
-            {
-                summary.icon_rect.x += cell.x - 84.;
-                for (_, _, _, rect) in &mut summary.parts {
-                    rect.x += cell.x - 84.;
-                }
-                weather_summary(out, state, assets, summary, cell.y, widget);
-                continue;
-            }
-            // Reflow rather than shrinking the entire widget: text remains legible
-            // even when a translated condition or location name is unusually long.
-            // Keep the original temperature size unless width fitting requires
-            // shrinking it; the row offsets are based on that original size.
-            summary.width = cell.w;
-            let origin_x = summary.icon_rect.x;
-            summary.icon_rect.x = cell.x;
-            for (_, _, _, rect) in &mut summary.parts {
-                let inset = if rect.x > origin_x {
-                    (rect.x - origin_x).min(168.)
-                } else {
-                    0.
-                };
-                rect.x = cell.x + inset;
-                rect.w = cell.w - inset;
-            }
-            for (label, style, _, rect) in &mut summary.parts {
-                if state
-                    .preferences
-                    .weather_settings(widget)
-                    .location
-                    .is_none()
-                    && label == language.t("setWeatherLocation")
-                {
-                    // Setup is an action, not expendable metadata: keep its full
-                    // translated label readable within the fixed widget width.
-                    style.size = style.size.min(28.);
-                    rect.h =
-                        assets.lines(label, *style, rect.w) as f32 * style.size * style.line_height;
-                    summary.height = summary.height.max(rect.y + rect.h);
-                } else {
-                    (*label, *style) = assets.fit_line(label, *style, rect.w, 24.);
-                }
-            }
-            let controls = out.controls.len();
-            weather_summary(out, state, assets, summary, cell.y, widget);
-            if let Some(control) = out.controls.get_mut(controls) {
-                control.rect.x = cell.x;
-            }
-            continue;
-        }
-        if let HomeWidget::HomeAssistant(index) = widget {
-            ha_widget(out, state, assets, index, cell);
-            continue;
-        }
-        if let Some(phrase) = state
-            .greetings
-            .current
-            .as_ref()
-            .filter(|_| state.preferences.greeting_style.headlines())
+                    .is_none())
         {
-            rude_greeting(out, state, assets, phrase, cell, now);
-            continue;
+            small_weather(out, state, assets, cell, widget);
+            return;
         }
-        // Keep the original typography within the wider 4×1 footprint,
-        // fitting long translations rather than clipping the widget.
-        let label = language.greeting(now.hour(), &state.preferences.greeting_name);
-        let style = assets.fit_text(&label, text(90.4, 500, -0.065).leading(1.05), cell.w);
-        let height = style.size * style.line_height;
-        let date_band = if state.preferences.show_date {
-            32.8
-        } else {
-            0.
-        };
-        let top = cell.y + (cell.h - date_band - height) / 2.;
-        if state.preferences.show_date {
-            let date = state.preferences.date_format.format(language, now);
-            let (date, date_style) = assets.fit_line(&date, text(18.4, 600, 0.12), cell.w, 14.);
-            out.text(
-                date,
-                Rect::new(cell.x, top, cell.w, 24.),
-                date_style,
-                c(0xf5f5f5, 0.72),
-                false,
-            );
+        let mut summary = weather_summary_layout(state, assets, widget);
+        if state.preferences.weather_settings(widget).style == crate::model::WeatherStyle::OneLine
+            && state
+                .preferences
+                .weather_settings(widget)
+                .location
+                .as_ref()
+                .and_then(|place| state.widget_weather(widget).reading(place))
+                .is_some()
+        {
+            summary.icon_rect.x += cell.x - 84.;
+            for (_, _, _, rect) in &mut summary.parts {
+                rect.x += cell.x - 84.;
+            }
+            weather_summary(out, state, assets, summary, cell.y, widget);
+            return;
         }
+        // Reflow rather than shrinking the entire widget: text remains legible
+        // even when a translated condition or location name is unusually long.
+        // Keep the original temperature size unless width fitting requires
+        // shrinking it; the row offsets are based on that original size.
+        summary.width = cell.w;
+        let origin_x = summary.icon_rect.x;
+        summary.icon_rect.x = cell.x;
+        for (_, _, _, rect) in &mut summary.parts {
+            let inset = if rect.x > origin_x {
+                (rect.x - origin_x).min(168.)
+            } else {
+                0.
+            };
+            rect.x = cell.x + inset;
+            rect.w = cell.w - inset;
+        }
+        for (label, style, _, rect) in &mut summary.parts {
+            if state
+                .preferences
+                .weather_settings(widget)
+                .location
+                .is_none()
+                && label == language.t("setWeatherLocation")
+            {
+                // Setup is an action, not expendable metadata: keep its full
+                // translated label readable within the fixed widget width.
+                style.size = style.size.min(28.);
+                rect.h =
+                    assets.lines(label, *style, rect.w) as f32 * style.size * style.line_height;
+                summary.height = summary.height.max(rect.y + rect.h);
+            } else {
+                (*label, *style) = assets.fit_line(label, *style, rect.w, 24.);
+            }
+        }
+        let controls = out.controls.len();
+        weather_summary(out, state, assets, summary, cell.y, widget);
+        if let Some(control) = out.controls.get_mut(controls) {
+            control.rect.x = cell.x;
+        }
+        return;
+    }
+    if let HomeWidget::HomeAssistant(index) = widget {
+        ha_widget(out, state, assets, index, cell);
+        return;
+    }
+    if let Some(phrase) = state
+        .greetings
+        .current
+        .as_ref()
+        .filter(|_| state.preferences.greeting_style.headlines())
+    {
+        rude_greeting(out, state, assets, phrase, cell, now);
+        return;
+    }
+    // Keep the original typography within the wider 4×1 footprint,
+    // fitting long translations rather than clipping the widget.
+    let label = language.greeting(now.hour(), &state.preferences.greeting_name);
+    let style = assets.fit_text(&label, text(90.4, 500, -0.065).leading(1.05), cell.w);
+    let height = style.size * style.line_height;
+    let date_band = if state.preferences.show_date {
+        32.8
+    } else {
+        0.
+    };
+    let top = cell.y + (cell.h - date_band - height) / 2.;
+    if state.preferences.show_date {
+        let date = state.preferences.date_format.format(language, now);
+        let (date, date_style) = assets.fit_line(&date, text(18.4, 600, 0.12), cell.w, 14.);
         out.text(
-            label,
-            Rect::new(cell.x, top + date_band, cell.w, height),
-            style,
-            WHITE,
+            date,
+            Rect::new(cell.x, top, cell.w, 24.),
+            date_style,
+            c(0xf5f5f5, 0.72),
             false,
         );
     }
-    out.fade(start, 1. - state.drawer_progress(), 1.);
+    out.text(
+        label,
+        Rect::new(cell.x, top + date_band, cell.w, height),
+        style,
+        WHITE,
+        false,
+    );
 }
 
 /// Interpolate two colours.
@@ -1980,7 +1999,9 @@ fn favorites_dock(out: &mut Scene, state: &State, assets: &Assets) {
     } else {
         0.
     };
-    let dock = Rect::new(card.x, dock_y - 24., card.w, dock_height + 48.);
+    let inputs = state.dock_inputs();
+    let extra = state.dock_inputs_width();
+    let dock = Rect::new(card.x, dock_y - 24., card.w + extra, dock_height + 48.);
     // The card extends beyond the content viewport; clip only its scrolling contents.
     out.draw.push(Draw::Clip(None));
     out.shadow(dock, 40., 38., 12., 0.22);
@@ -2038,7 +2059,106 @@ fn favorites_dock(out: &mut Scene, state: &State, assets: &Assets) {
         cards.push((start, out.draw.len(), focused));
     }
     batch_cards(&mut out.draw, &cards);
+    out.draw.push(Draw::Clip(None));
+    if !inputs.is_empty() {
+        // The divider sits midway between the last favorite and the first input tile.
+        let x = card.x + card.w - HOME_DOCK_PADDING
+            + (DOCK_DIVIDER + HOME_TILE_PITCH - HOME_TILE_WIDTH) / 2.;
+        out.shape(
+            Rect::new(x - 1., dock_y + 24., 2., FACE_HEIGHT - 48.),
+            1.,
+            c(0xffffff, 0.22),
+        );
+        for (index, input) in inputs.iter().enumerate() {
+            let rect = Rect::new(
+                x + DOCK_DIVIDER + index as f32 * HOME_TILE_PITCH,
+                dock_y,
+                HOME_TILE_WIDTH,
+                FACE_HEIGHT,
+            );
+            input_tile(out, state, assets, input, rect);
+        }
+    }
     out.draw.push(Draw::Clip(Some(state.content_viewport())));
+}
+
+/// A switched-on input in the dock: its icon, its name and a green dot with the port.
+fn input_tile(
+    out: &mut Scene,
+    state: &State,
+    assets: &Assets,
+    input: &crate::model::Input,
+    rect: Rect,
+) {
+    let target = Target::Input(input.id.clone());
+    let focused = state.focus == target;
+    out.shape(
+        rect,
+        19.2,
+        c(
+            if focused { 0xf3f3f3 } else { 0x1b2028 },
+            if focused { 1. } else { 0.92 },
+        ),
+    );
+    out.border(rect, 19.2, 1., c(0xffffff, 0.14));
+    if focused {
+        out.ring(rect, 19.2);
+    }
+    let ink = if focused { c(0x242424, 1.) } else { WHITE };
+    let icon = format!(
+        "input-{}",
+        state
+            .preferences
+            .input_icon(&input.id)
+            .unwrap_or_else(|| input_icon(input, state.preferences.input_name(input)))
+    );
+    let icon_width = input_icon_width(&icon, 44.);
+    out.icon(
+        assets,
+        &icon,
+        Rect::new(
+            rect.x + (rect.w - icon_width) / 2.,
+            rect.y + 26.,
+            icon_width,
+            44.,
+        ),
+        ink,
+    );
+    let title = state.preferences.input_title(input);
+    let (title, style) = assets.fit_line(title, text(24., 600, -0.02), rect.w - 32., 16.);
+    let title_width = assets.width(&title, style);
+    out.text(
+        title,
+        Rect::new(
+            rect.x + (rect.w - title_width) / 2.,
+            rect.y + 80.,
+            title_width + 4.,
+            30.,
+        ),
+        style,
+        ink,
+        false,
+    );
+    let port_style = text(16., 500, 0.);
+    let port_width = assets.width(&input.port, port_style) + 16.;
+    let port_x = rect.x + (rect.w - port_width) / 2.;
+    out.shape(
+        Rect::new(port_x, rect.y + 120., 8., 8.),
+        4.,
+        c(0x60e6a0, 1.),
+    );
+    out.text(
+        input.port.clone(),
+        Rect::new(port_x + 16., rect.y + 112., port_width, 22.),
+        port_style,
+        if focused {
+            c(0x242424, 0.7)
+        } else {
+            c(0xffffff, 0.7)
+        },
+        false,
+    );
+    out.control(target, rect, false);
 }
 
 fn small_weather(out: &mut Scene, state: &State, assets: &Assets, cell: Rect, widget: HomeWidget) {
@@ -2960,6 +3080,14 @@ fn fit_value_width(assets: &Assets, language: Language) -> f32 {
         .ceil()
 }
 
+fn type_value_width(assets: &Assets, language: Language) -> f32 {
+    crate::model::BackgroundType::ALL
+        .into_iter()
+        .map(|kind| assets.width(language.t(kind.label_key()), text(18.4, 450, 0.)))
+        .fold(0., f32::max)
+        .ceil()
+}
+
 fn dim_value_width(assets: &Assets) -> f32 {
     assets.width("100 %", text(18.4, 450, 0.)).ceil()
 }
@@ -3012,6 +3140,7 @@ fn row(out: &mut Scene, state: &State, assets: &Assets, row: Row<'_>) {
         Target::NasView => Some(nas_view_value_width(assets, state.preferences.language)),
         Target::WallpaperFit => Some(fit_value_width(assets, state.preferences.language)),
         Target::WallpaperDim => Some(dim_value_width(assets)),
+        Target::BackgroundType => Some(type_value_width(assets, state.preferences.language)),
         _ => None,
     };
     let right_inset = if let Some(width) = compact_value_width {
@@ -3921,6 +4050,11 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
                         Some(language.t("inputWhenConnected")),
                         current == InputMode::Auto,
                     ),
+                    (
+                        language.t("inputNotHome"),
+                        Some(language.t("inputNotHomeHint")),
+                        current == InputMode::NotHome,
+                    ),
                 ]
             }
             Subpage::Temperature => vec![
@@ -4353,6 +4487,28 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
                 1.5,
                 c(if focused { 0x444444 } else { 0xffffff }, 0.7),
             );
+            let type_x = 680. + fit_width + dim_width;
+            let type_label = language.t("backgroundType");
+            let type_width = (assets.width(type_label, text(20.8, 550, -0.02))
+                + type_value_width(assets, language)
+                + 111.6)
+                .ceil()
+                .min(1760. - type_x);
+            row(
+                out,
+                state,
+                assets,
+                Row {
+                    target: Target::BackgroundType,
+                    rect: Rect::new(type_x, below + 84., type_width, 64.),
+                    title: type_label,
+                    icon: Some("sparkles"),
+                    value: Some(language.t(state.preferences.background_type.label_key())),
+                    description: None,
+                    selected: false,
+                    chevron: false,
+                },
+            );
             background_info(out, state, below + 168.);
             out.draw.extend(actions);
         }
@@ -4604,6 +4760,7 @@ fn inputs_settings(out: &mut Scene, state: &State, assets: &Assets) {
                     InputMode::On => "stateOn",
                     InputMode::Off => "stateOff",
                     InputMode::Auto => "stateAuto",
+                    InputMode::NotHome => "inputNotHome",
                 })),
                 description: Some(&input_status(
                     input,
@@ -4921,7 +5078,10 @@ fn market_settings(out: &mut Scene, state: &State, assets: &Assets, kind: HomeWi
 /// Settings › Appearance: accent swatches, then where the accent is used.
 fn appearance_settings(out: &mut Scene, state: &State, assets: &Assets) {
     use crate::appearance::{GRADIENTS, SOLIDS, swatch_colors, swatch_name};
-    use crate::state::{ACCENT_FOCUS_ROW, ACCENT_HEADLINE_ROW, ACCENT_NAV_ROW};
+    use crate::state::{
+        ACCENT_FOCUS_ROW, ACCENT_HEADLINE_ROW, ACCENT_NAV_ROW, RESOLUTION_ROW, SHADOW_STRENGTH_ROW,
+        WIDGET_SHADOW_ROW,
+    };
     let language = state.preferences.language;
     let s = state.scroll;
     let current = state.preferences.accent.swatch();
@@ -5011,6 +5171,57 @@ fn appearance_settings(out: &mut Scene, state: &State, assets: &Assets) {
                 icon: None,
                 value: Some(on_off(on)),
                 description: None,
+                selected: false,
+                chevron: false,
+            },
+        );
+    }
+    let preferences = &state.preferences;
+    let strength = if preferences.widget_shadow.has_strength() {
+        language.t(preferences.widget_shadow_strength.label_key())
+    } else {
+        "–"
+    };
+    for (position, (index, key, value, description)) in [
+        (
+            WIDGET_SHADOW_ROW,
+            "widgetShadow",
+            language.t(preferences.widget_shadow.label_key()),
+            None,
+        ),
+        (
+            SHADOW_STRENGTH_ROW,
+            "shadowStrength",
+            strength,
+            Some(language.t("shadowStrengthHint")),
+        ),
+        (
+            RESOLUTION_ROW,
+            "resolution",
+            if preferences.resolution_4k {
+                "4K"
+            } else {
+                "1080p"
+            },
+            Some(language.t("resolutionHint")),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let height = if description.is_some() { 90.7 } else { 72. };
+        let y = 560. + 3. * 84. + 24. + [0., 84., 186.7][position] - s;
+        row(
+            out,
+            state,
+            assets,
+            Row {
+                target: Target::Setting(index),
+                rect: Rect::new(640., y, 1120., height),
+                title: language.t(key),
+                icon: None,
+                value: Some(value),
+                description,
                 selected: false,
                 chevron: false,
             },
@@ -6056,6 +6267,128 @@ fn full_screen_fill(draw: &Draw) -> bool {
     }
 }
 
+/// Helps a Home widget stand out from a bright background (Settings › Appearance).
+fn widget_shadow(out: &mut Scene, state: &State, begin: usize) {
+    use crate::model::WidgetShadow;
+    let style = state.preferences.widget_shadow;
+    if style == WidgetShadow::Off || begin >= out.draw.len() {
+        return;
+    }
+    let strength = state.preferences.widget_shadow_strength.alpha();
+    let mut bounds: Option<Rect> = None;
+    for draw in &out.draw[begin..] {
+        let rect = match draw {
+            Draw::Text(_, rect, ..)
+            | Draw::Image(_, rect, ..)
+            | Draw::TintedImage(_, rect, ..)
+            | Draw::AppImage(_, rect, ..)
+            | Draw::Shape(rect, ..)
+            | Draw::Glass(rect, ..) => *rect,
+            _ => continue,
+        };
+        bounds = Some(match bounds {
+            None => rect,
+            Some(b) => {
+                let x = b.x.min(rect.x);
+                let y = b.y.min(rect.y);
+                Rect::new(
+                    x,
+                    y,
+                    (b.x + b.w).max(rect.x + rect.w) - x,
+                    (b.y + b.h).max(rect.y + rect.h) - y,
+                )
+            }
+        });
+    }
+    let Some(bounds) = bounds else {
+        return;
+    };
+    match style {
+        WidgetShadow::Off => {}
+        WidgetShadow::Glow => {
+            let rect = bounds.inset(-28.);
+            let glow = Draw::Shadow(rect, 40., 70., c(0, 0.55 * strength));
+            out.draw.insert(begin, glow);
+        }
+        WidgetShadow::Card => {
+            let rect = bounds.inset(-24.);
+            let card = [
+                Draw::Shadow(rect, 28., 24., c(0, 0.18)),
+                Draw::Glass(rect, 28., c(0x202020, 0.96)),
+                Draw::Shape(rect, 28., 0., c(0, 0.16)),
+                Draw::Shape(rect, 28., 1.2, c(0xffffff, 0.14)),
+            ];
+            out.draw.splice(begin..begin, card);
+        }
+        WidgetShadow::Soft | WidgetShadow::Outline => {
+            let offsets: &[(f32, f32, f32)] = if style == WidgetShadow::Soft {
+                &[
+                    (0., 3., 0.35),
+                    (0., 2., 0.45),
+                    (1., 2., 0.3),
+                    (-1., 2., 0.3),
+                ]
+            } else {
+                &[
+                    (-1.5, 0., 0.8),
+                    (1.5, 0., 0.8),
+                    (0., -1.5, 0.8),
+                    (0., 1.5, 0.8),
+                    (-1., -1., 0.6),
+                    (1., -1., 0.6),
+                    (-1., 1., 0.6),
+                    (1., 1., 0.6),
+                ]
+            };
+            let alpha = if style == WidgetShadow::Soft {
+                strength
+            } else {
+                0.85
+            };
+            let mut index = begin;
+            while index < out.draw.len() {
+                let copies: Vec<Draw> = offsets
+                    .iter()
+                    .filter_map(|&(dx, dy, a)| {
+                        let shift = |r: &Rect| Rect::new(r.x + dx, r.y + dy, r.w, r.h);
+                        match &out.draw[index] {
+                            Draw::Text(label, rect, text_style, color, centered) => {
+                                Some(Draw::Text(
+                                    label.clone(),
+                                    shift(rect),
+                                    *text_style,
+                                    c(0, a * alpha * color[3]),
+                                    *centered,
+                                ))
+                            }
+                            Draw::Image(path, rect, radius, contain) => Some(Draw::TintedImage(
+                                path.clone(),
+                                shift(rect),
+                                *radius,
+                                *contain,
+                                [0., 0., 0., a * alpha],
+                            )),
+                            Draw::TintedImage(path, rect, radius, contain, color) => {
+                                Some(Draw::TintedImage(
+                                    path.clone(),
+                                    shift(rect),
+                                    *radius,
+                                    *contain,
+                                    [0., 0., 0., a * alpha * color[3]],
+                                ))
+                            }
+                            _ => None,
+                        }
+                    })
+                    .collect();
+                let count = copies.len();
+                out.draw.splice(index..index, copies);
+                index += count + 1;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6673,7 +7006,7 @@ mod tests {
                 }
                 let rect = home_widget_rect(widget, position);
                 assert!(rect.x >= 84. && rect.x + rect.w <= 1836.);
-                assert!(rect.y >= 164.8 && rect.y + rect.h <= 796.);
+                assert!(rect.y >= HOME_GRID_TOP && rect.y + rect.h <= 796.);
                 assert_eq!(
                     rect.w,
                     match widget {

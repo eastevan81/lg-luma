@@ -99,6 +99,8 @@ pub enum InputMode {
     Auto,
     On,
     Off,
+    /// In the Inputs list when connected, but never on Home (e.g. an AV receiver).
+    NotHome,
 }
 
 /// POST is the default because Home Assistant webhooks accept only POST and PUT
@@ -572,6 +574,15 @@ pub struct Preferences {
     pub wallpaper_fit: WallpaperFit,
     /// How strongly the background gradient darkens the picture, in percent (0 to 100).
     pub wallpaper_dim: u8,
+    /// Pictures, videos (experimental) or both as the background.
+    pub background_type: BackgroundType,
+    /// Pictures and videos already shown in this round of the shuffle bag.
+    pub shown_backgrounds: Vec<String>,
+    /// Shadow or outline drawn behind the Home widgets.
+    pub widget_shadow: WidgetShadow,
+    pub widget_shadow_strength: ShadowStrength,
+    /// Render at 3840×2160 (experimental, applied on restart).
+    pub resolution_4k: bool,
     pub home_assistant: HomeAssistantSettings,
     /// Home Assistant entity widgets, 1×1 each.
     pub ha_widgets: Vec<HaWidgetSettings>,
@@ -625,6 +636,95 @@ impl WallpaperFit {
     }
     pub fn next(self) -> Self {
         Self::ALL[(Self::ALL.iter().position(|f| *f == self).unwrap_or(0) + 1) % Self::ALL.len()]
+    }
+}
+
+/// What fills the background: pictures, NAS videos (experimental) or both at random.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BackgroundType {
+    #[default]
+    Pictures,
+    Videos,
+    Both,
+}
+
+impl BackgroundType {
+    pub const ALL: [Self; 3] = [Self::Pictures, Self::Videos, Self::Both];
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Pictures => "backgroundPictures",
+            Self::Videos => "backgroundVideos",
+            Self::Both => "backgroundBoth",
+        }
+    }
+    pub fn next(self) -> Self {
+        Self::ALL[(Self::ALL.iter().position(|f| *f == self).unwrap_or(0) + 1) % Self::ALL.len()]
+    }
+    pub fn videos(self) -> bool {
+        self != Self::Pictures
+    }
+}
+
+/// How the Home widgets stand out from the background.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WidgetShadow {
+    #[default]
+    Off,
+    Soft,
+    Outline,
+    Glow,
+    Card,
+}
+
+impl WidgetShadow {
+    pub const ALL: [Self; 5] = [Self::Off, Self::Soft, Self::Outline, Self::Glow, Self::Card];
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Off => "stateOff",
+            Self::Soft => "shadowSoft",
+            Self::Outline => "shadowOutline",
+            Self::Glow => "shadowGlow",
+            Self::Card => "shadowCard",
+        }
+    }
+    pub fn next(self) -> Self {
+        Self::ALL[(Self::ALL.iter().position(|f| *f == self).unwrap_or(0) + 1) % Self::ALL.len()]
+    }
+    /// Only the soft shadow and the glow have a strength.
+    pub fn has_strength(self) -> bool {
+        matches!(self, Self::Soft | Self::Glow)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ShadowStrength {
+    Light,
+    #[default]
+    Medium,
+    Strong,
+}
+
+impl ShadowStrength {
+    pub const ALL: [Self; 3] = [Self::Light, Self::Medium, Self::Strong];
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Light => "strengthLight",
+            Self::Medium => "strengthMedium",
+            Self::Strong => "strengthStrong",
+        }
+    }
+    pub fn next(self) -> Self {
+        Self::ALL[(Self::ALL.iter().position(|f| *f == self).unwrap_or(0) + 1) % Self::ALL.len()]
+    }
+    pub fn alpha(self) -> f32 {
+        match self {
+            Self::Light => 0.35,
+            Self::Medium => 0.6,
+            Self::Strong => 0.85,
+        }
     }
 }
 
@@ -723,6 +823,11 @@ impl Default for Preferences {
             nas_selection: vec![],
             wallpaper_fit: WallpaperFit::default(),
             wallpaper_dim: 100,
+            background_type: BackgroundType::default(),
+            shown_backgrounds: vec![],
+            widget_shadow: WidgetShadow::default(),
+            widget_shadow_strength: ShadowStrength::default(),
+            resolution_4k: false,
             nas_all_pictures: false,
             home_assistant: HomeAssistantSettings::default(),
             ha_widgets: vec![],
@@ -1080,7 +1185,17 @@ impl Preferences {
         match self.input_modes.get(&input.id).copied().unwrap_or_default() {
             InputMode::On => true,
             InputMode::Off => false,
-            InputMode::Auto => input.connected == Some(true),
+            InputMode::Auto | InputMode::NotHome => input.connected == Some(true),
+        }
+    }
+
+    /// On Home (as a tile in the favorites dock): Auto only while the device is switched on
+    /// and sends a picture, not just because its cable is plugged in.
+    pub fn input_on_home(&self, input: &Input) -> bool {
+        match self.input_modes.get(&input.id).copied().unwrap_or_default() {
+            InputMode::On => true,
+            InputMode::Off | InputMode::NotHome => false,
+            InputMode::Auto => input.connected == Some(true) && input.signal != Some(false),
         }
     }
 
@@ -1268,7 +1383,7 @@ impl Preferences {
 }
 
 /// Every bundled device SVG offered by the native input icon picker.
-pub const INPUT_ICONS: [(&str, &str); 16] = [
+pub const INPUT_ICONS: [(&str, &str); 22] = [
     ("hdmi", "inputIconHdmi"),
     ("usb", "inputIconUsb"),
     ("apple-tv", "inputIconAppleTv"),
@@ -1285,6 +1400,12 @@ pub const INPUT_ICONS: [(&str, &str); 16] = [
     ("blu-ray", "inputIconBluRay"),
     ("disk", "inputIconDisk"),
     ("xbox", "inputIconXbox"),
+    ("receiver", "inputIconReceiver"),
+    ("speaker", "inputIconSpeaker"),
+    ("soundbar", "inputIconSoundbar"),
+    ("headphones", "inputIconHeadphones"),
+    ("settop", "inputIconSettop"),
+    ("projector", "inputIconProjector"),
 ];
 
 pub const INPUT_NAME_LIMIT: usize = 40;
