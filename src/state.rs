@@ -1,25 +1,12 @@
 use crate::i18n::Language;
 use crate::model::{
-    App, BACKGROUNDS, CUSTOM_TILE_PREFIX, CustomTile, HOME_GRID_CELLS, HOME_GRID_COLUMNS,
-    HomeWidget, INPUT_NAME_LIMIT, InputMode, Inventory, Preferences, WidgetPosition,
-    clean_input_name,
+    App, CUSTOM_TILE_PREFIX, CustomTile, HOME_GRID_CELLS, HOME_GRID_COLUMNS, HomeWidget,
+    INPUT_NAME_LIMIT, InputMode, Inventory, Preferences, WidgetPosition, clean_input_name,
 };
 use crate::text_rendering::TextRendering;
 use crate::weather::{self, Unit};
 use serde::Serialize;
 use std::time::{Duration, Instant};
-
-/// How long the picture takes to fade out once a video plays beneath it, in seconds.
-pub const VIDEO_FADE: f32 = 1.5;
-
-/// Where the last NAS video start stands.
-#[derive(Clone, Debug, PartialEq)]
-pub enum VideoStatus {
-    Starting(String),
-    Playing(String),
-    /// The video's name and why it did not start.
-    Failed(String, String),
-}
 
 /// The settings scroll bar stays for this long after a scroll, the last part fading out.
 const SCROLL_BAR_SHOWN: Duration = Duration::from_millis(2000);
@@ -41,7 +28,6 @@ pub const RESOLUTION_ROW: usize = 35;
 /// How many NAS pictures are kept ready on the TV.
 pub const NAS_POOL_ROW: usize = 36;
 /// Colour style of the built-in background (also the fallback).
-pub const GRADIENT_STYLE_ROW: usize = 37;
 /// Slideshow rows: start after, interval, transition, clock, picture name.
 pub const SLIDESHOW_ROW: usize = 50;
 pub const SLIDE_INTERVAL_ROW: usize = 51;
@@ -205,16 +191,18 @@ pub enum Target {
     TileRemove(String),
     TileEditor,
     WallpaperSource,
-    /// Backgrounds › NAS pictures: opens the folder browser.
+    /// Backgrounds › Select pictures: opens the NAS folder browser.
     NasBrowse,
-    /// Backgrounds › Next picture: a new random background from the chosen source now.
+    /// Backgrounds › Refresh NAS: read the NAS again now.
+    NasRefresh,
+    /// Backgrounds › Next background picture: a new random one from the chosen source now.
     NextWallpaper,
     /// Backgrounds › Picture fit: Fill, Fit or Stretch for NAS pictures that are not 16:9.
     WallpaperFit,
-    /// Backgrounds page: pictures, videos (experimental) or both.
-    BackgroundType,
-    /// Backgrounds › Dimming: how strongly the gradient darkens the picture.
-    WallpaperDim,
+    /// Backgrounds › Default colour: left and right choose the gradient style.
+    BackgroundColour,
+    /// Backgrounds gallery: a NAS picture kept on the TV (the one on screen first).
+    Cached(usize),
     /// NAS browser: Folders or All pictures.
     NasView,
     /// NAS browser: use the open folder (or, at the start, every picture).
@@ -358,6 +346,8 @@ pub enum Effect {
     DeleteWallpaper(String),
     /// Download a random NAS picture as the background.
     NasPick,
+    /// Show this kept NAS picture (its folder name in the cache) as the background.
+    NasShow(String),
     /// Read the NAS folder again.
     NasCheck,
     /// Remove every preference, upload and cache of this launcher.
@@ -456,12 +446,10 @@ pub struct State {
     /// NAS pictures whose preview is in the cache, with the preview's file.
     pub nas_previews: std::collections::HashMap<String, String>,
     pub nas_busy: bool,
-    /// The NAS video playing as the background (experimental), by its NAS path.
-    pub video: Option<String>,
-    /// When the video started, to fade the picture above it out.
-    pub video_started: Option<Instant>,
-    /// The last video start, for the line under the backgrounds.
-    pub video_status: Option<VideoStatus>,
+    /// NAS pictures kept ready on the TV, oldest first, with their NAS paths.
+    pub nas_kept: Vec<(crate::wallpapers::Wallpaper, String)>,
+    /// Refresh NAS was chosen and the new listing has not arrived yet.
+    pub nas_refreshing: bool,
     /// The full-screen slideshow, while it runs.
     pub slideshow: Option<Slideshow>,
     /// The last remote, pointer or keyboard input.
@@ -541,9 +529,8 @@ impl State {
             nas_error: None,
             nas_previews: std::collections::HashMap::new(),
             nas_busy: false,
-            video: None,
-            video_started: None,
-            video_status: None,
+            nas_kept: vec![],
+            nas_refreshing: false,
             slideshow: None,
             idle_since: Instant::now(),
             ha: crate::home_assistant::HaState::default(),
@@ -653,12 +640,6 @@ impl State {
                 self.scroll_seen = seen;
                 self.scroll_shown = Some(now);
                 self.dirty = true;
-            }
-        }
-        if let Some(started) = self.video_started {
-            self.dirty = true;
-            if now.duration_since(started).as_secs_f32() >= VIDEO_FADE {
-                self.video_started = None;
             }
         }
         if let Some(shown) = self.scroll_shown {
@@ -790,7 +771,6 @@ impl State {
             || self.previous_background.is_some()
             || self.panel_started.is_some()
             || self.scroll_shown.is_some()
-            || self.video_started.is_some()
             || self.slideshow.as_ref().is_some_and(|show| {
                 show.transition == crate::model::SlideTransition::Zoom
                     && !self.preferences.reduced_motion
@@ -995,7 +975,7 @@ impl State {
         let bottom = self.scroll_bottom();
         let max = controls
             .iter()
-            .filter(|c| c.scrollable && (!backgrounds || matches!(c.target, Target::Background(_))))
+            .filter(|c| c.scrollable)
             .map(|c| c.rect.y + c.rect.h + self.scroll - bottom)
             .fold(0., f32::max);
         let top = if backgrounds {
@@ -1083,9 +1063,13 @@ impl State {
         Rect::new(620., 148.8, 1160., 1080. - 148.8)
     }
 
+    /// The Backgrounds page scrolls as a whole, below the header.
     pub fn backgrounds_viewport(&self) -> Rect {
-        let content = self.content_viewport();
-        Rect::new(620., 244.8, 1160., content.y + content.h - 244.8)
+        self.app_settings_viewport()
+    }
+
+    fn backgrounds_page(&self) -> bool {
+        self.page == Page::Settings && self.section == 1 && self.subpage.is_none()
     }
 
     pub fn attributions_viewport(&self) -> Rect {
@@ -1122,7 +1106,7 @@ impl State {
                     || matches!(control.target, Target::DockApp(_))
                 {
                     self.favorites_viewport()
-                } else if matches!(control.target, Target::Background(_)) {
+                } else if self.backgrounds_page() && control.scrollable {
                     self.backgrounds_viewport()
                 } else if self.managing_apps() && matches!(control.target, Target::App(_)) {
                     self.app_settings_viewport()
@@ -1425,8 +1409,8 @@ impl State {
             {
                 let top = if self.managing_apps() {
                     self.app_settings_viewport().y + 16.
-                } else if matches!(self.focus, Target::Background(_)) {
-                    self.backgrounds_viewport().y + 8.
+                } else if self.backgrounds_page() {
+                    self.backgrounds_viewport().y + 16.
                 } else if self.page == Page::Apps {
                     // Remote focus stays below the dock even though cards can draw behind it.
                     self.drawer_grid_top() - 8.
@@ -1507,7 +1491,6 @@ impl State {
         let Some(id) = next else {
             return false;
         };
-        self.video = None;
         self.wallpaper_pending = Some((Instant::now(), "TV", String::new()));
         if self.preferences.reduced_motion {
             self.previous_background = None;
@@ -1528,8 +1511,6 @@ impl State {
         let nas = self.preferences.webdav.configured()
             && !self.nas_busy
             && match self.preferences.wallpaper_source {
-                // Videos come only from the NAS.
-                _ if self.preferences.background_type.videos() && self.slideshow.is_none() => true,
                 WallpaperSource::Tv => false,
                 WallpaperSource::Nas => true,
                 WallpaperSource::Mixed => {
@@ -1562,8 +1543,6 @@ impl State {
 
     /// Starts the full-screen slideshow with the picture on screen.
     pub fn start_slideshow(&mut self) -> Vec<Effect> {
-        self.video = None;
-        self.video_started = None;
         self.slideshow = Some(Slideshow {
             changed: Instant::now(),
             transition: self.slide_transition(),
@@ -1617,47 +1596,9 @@ impl State {
         }
     }
 
-    /// A NAS video is starting: the picture stays until it plays.
-    pub fn video_starting(&mut self, name: String) {
-        self.nas_error = None;
-        self.video_status = Some(VideoStatus::Starting(name));
-        self.dirty = true;
-    }
-
-    /// Whether this video is the one starting (a later picture or video replaces it).
-    pub fn video_awaited(&self, name: &str) -> bool {
-        matches!(&self.video_status, Some(VideoStatus::Starting(starting)) if starting == name)
-    }
-
-    /// The video did not start: the picture stays and the line says why.
-    pub fn video_failed(&mut self, name: String, error: String) {
-        self.nas_busy = false;
-        self.wallpaper_pending = None;
-        self.video_status = Some(VideoStatus::Failed(name, error));
-        self.dirty = true;
-    }
-
-    /// A NAS video started playing on the TV's video plane: the picture fades out above it.
-    pub fn video_ready(&mut self, name: String) {
-        self.nas_busy = false;
-        self.previous_background = None;
-        self.video_started = (!self.preferences.reduced_motion).then(Instant::now);
-        self.video_status = Some(VideoStatus::Playing(name.clone()));
-        self.video = Some(name.clone());
-        if let Some((started, source, _)) = self.wallpaper_pending.take() {
-            self.wallpaper_pending = Some((started, source, name));
-        }
-        self.dirty = true;
-    }
-
     /// A NAS picture is ready: show it.
     pub fn nas_ready(&mut self, item: crate::wallpapers::Wallpaper, name: String) {
         self.nas_busy = false;
-        self.video = None;
-        self.video_started = None;
-        if matches!(self.video_status, Some(VideoStatus::Starting(_))) {
-            self.video_status = None;
-        }
         let id = item.id.clone();
         self.nas_wallpapers
             .retain(|known| known.directory.exists() && known.id != id);
@@ -1825,19 +1766,129 @@ impl State {
         self.background_ids().nth(index)
     }
 
+    /// Uploaded pictures. The built-in colour is no gallery tile: it is the default colour.
     fn background_ids(&self) -> impl Iterator<Item = &str> {
-        BACKGROUNDS
+        self.wallpapers.iter().map(|item| item.id.as_str())
+    }
+
+    /// NAS pictures on the TV for the gallery: the one on screen, then the kept ones.
+    pub fn cached_pictures(&self) -> Vec<&crate::wallpapers::Wallpaper> {
+        self.nas_wallpapers
             .iter()
-            .map(|(id, _)| *id)
-            .filter(|id| {
-                *id == self.preferences.background
-                    || !self
-                        .preferences
-                        .deleted_backgrounds
-                        .iter()
-                        .any(|deleted| deleted == id)
-            })
-            .chain(self.wallpapers.iter().map(|item| item.id.as_str()))
+            .filter(|item| item.id == self.preferences.background)
+            .chain(self.nas_kept.iter().map(|(item, _)| item))
+            .collect()
+    }
+
+    /// The gallery in order: uploaded pictures, then NAS pictures on the TV.
+    pub fn gallery_targets(&self) -> Vec<Target> {
+        (0..self.background_count())
+            .map(Target::Background)
+            .chain((0..self.cached_pictures().len()).map(Target::Cached))
+            .collect()
+    }
+
+    /// The Backgrounds page's rows, top to bottom.
+    pub fn background_rows() -> [Target; 9] {
+        [
+            Target::WallpaperSource,
+            Target::NasBrowse,
+            Target::NasRefresh,
+            Target::WallpaperFit,
+            Target::UploadWallpaper,
+            Target::WallpaperCycle,
+            Target::NextWallpaper,
+            Target::WallpaperGradient,
+            Target::BackgroundColour,
+        ]
+    }
+
+    /// The default colour's place among the gradient styles.
+    pub fn colour_index(&self) -> usize {
+        crate::model::GRADIENT_STYLES
+            .iter()
+            .position(|(id, _)| *id == self.preferences.gradient_style)
+            .unwrap_or(0)
+    }
+
+    /// Moves the default colour one style on (or back), without wrapping.
+    fn step_colour(&mut self, forward: bool) -> Vec<Effect> {
+        let styles = crate::model::GRADIENT_STYLES;
+        let index = self.colour_index();
+        let next = if forward {
+            (index + 1).min(styles.len() - 1)
+        } else {
+            index.saturating_sub(1)
+        };
+        if next == index {
+            return vec![];
+        }
+        self.preferences.gradient_style = styles[next].0.to_owned();
+        self.dirty = true;
+        vec![Effect::Save]
+    }
+
+    /// A new NAS listing. A full scan also forgets chosen folders and pictures that are gone;
+    /// after Refresh NAS a new picture is shown, which also refills the kept ones.
+    pub fn nas_listed(&mut self, result: Result<crate::webdav::Catalog, String>) {
+        let refreshing = std::mem::take(&mut self.nas_refreshing);
+        if let Ok(catalog) = &result
+            && !catalog.partial
+        {
+            let before = self.preferences.nas_selection.len();
+            self.preferences.nas_selection.retain(|chosen| {
+                chosen.is_empty()
+                    || catalog.folders.contains(chosen)
+                    || catalog.pictures.contains(chosen)
+            });
+            if self.preferences.nas_selection.len() != before {
+                eprintln!("Luma NAS: chosen folders or pictures that are gone were removed");
+                self.deferred.push(Effect::Save);
+            }
+        }
+        let ok = result.is_ok();
+        self.nas_catalog = Some(result);
+        self.nas_browse_clamp();
+        if refreshing
+            && ok
+            && self.preferences.wallpaper_source != crate::model::WallpaperSource::Tv
+        {
+            let effects = self.pick_wallpaper(unix_now());
+            self.deferred.extend(effects);
+        }
+        self.dirty = true;
+    }
+
+    /// The NAS worker's kept pictures changed.
+    pub fn nas_kept_changed(&mut self, items: Vec<(crate::wallpapers::Wallpaper, String)>) {
+        let same = items.len() == self.nas_kept.len()
+            && items
+                .iter()
+                .zip(&self.nas_kept)
+                .all(|((a, _), (b, _))| a.id == b.id);
+        if same {
+            return;
+        }
+        self.nas_kept = items;
+        self.clamp_gallery_focus();
+        self.dirty = true;
+    }
+
+    /// Keeps focus on the gallery when a tile went away, or on the last row when it is empty.
+    fn clamp_gallery_focus(&mut self) {
+        let gone = match self.focus {
+            Target::Cached(index) => index >= self.cached_pictures().len(),
+            Target::Background(index) => index >= self.background_count(),
+            _ => false,
+        };
+        if gone {
+            let gallery = self.gallery_targets();
+            self.focus = match self.focus {
+                Target::Background(_) => gallery.first().cloned(),
+                _ => gallery.last().cloned(),
+            }
+            .unwrap_or(Target::BackgroundColour);
+        }
     }
 
     pub fn can_delete_background(&self, id: &str) -> bool {
@@ -1875,9 +1926,6 @@ impl State {
             _ => None,
         };
         self.wallpapers.retain(|item| item.id != id);
-        if BACKGROUNDS.iter().any(|(known, _)| *known == id) {
-            self.preferences.deleted_backgrounds.push(id.to_owned());
-        }
         if matches!(&self.overlay, Some(Overlay::BackgroundOptions { id: current, .. } | Overlay::BackgroundDelete { id: current, .. }) if current == id)
         {
             self.overlay = None;
@@ -1888,6 +1936,9 @@ impl State {
             self.focus = self.background_target(&focused);
         }
         self.pressed = None;
+        if self.overlay.is_none() {
+            self.clamp_gallery_focus();
+        }
         self.notify(self.preferences.language.t("backgroundDeleted"));
     }
 
@@ -1922,6 +1973,9 @@ impl State {
                 .unwrap_or(0);
             self.focus = Target::Background(index);
         }
+        if self.overlay.is_none() {
+            self.clamp_gallery_focus();
+        }
         self.dirty = true;
     }
 
@@ -1939,13 +1993,7 @@ impl State {
 
     fn section_entry(&self) -> Target {
         match self.section {
-            1 => Target::Background(
-                (0..self.background_count())
-                    .position(|index| {
-                        self.background_id(index) == Some(self.preferences.background.as_str())
-                    })
-                    .unwrap_or(0),
-            ),
+            1 => Target::WallpaperSource,
             WIDGETS_SECTION => Target::WidgetAdd,
             INPUTS_SECTION => self
                 .inventory
@@ -2529,11 +2577,7 @@ impl State {
                     .unwrap_or(0);
                 match direction {
                     Direction::Right => {
-                        let entry = if self.section == 1 {
-                            Target::UploadWallpaper
-                        } else {
-                            self.section_entry()
-                        };
+                        let entry = self.section_entry();
                         self.focus(entry, controls);
                     }
                     Direction::Up => self.focus(
@@ -2757,145 +2801,57 @@ impl State {
                 }
                 return vec![];
             }
-            if matches!(self.focus, Target::NasBrowse | Target::NextWallpaper) {
-                let last_row =
-                    Target::Background(self.background_count().saturating_sub(1) / 3 * 3);
-                match (self.focus.clone(), direction) {
-                    (Target::NasBrowse, Direction::Left) => {
-                        self.focus(Target::WallpaperSource, controls)
-                    }
-                    (Target::NasBrowse, Direction::Right) => {
-                        self.focus(Target::NextWallpaper, controls)
-                    }
-                    (Target::NextWallpaper, Direction::Left) => {
-                        self.focus(Target::NasBrowse, controls)
-                    }
-                    (_, Direction::Up) => self.focus(last_row, controls),
-                    (_, Direction::Down) => self.focus(Target::WallpaperDim, controls),
-                    _ => {}
-                }
-                return vec![];
-            }
-            if matches!(
-                self.focus,
-                Target::WallpaperFit | Target::WallpaperDim | Target::BackgroundType
-            ) {
-                match (self.focus.clone(), direction) {
-                    (Target::WallpaperFit, Direction::Up) => {
-                        self.focus(Target::WallpaperSource, controls)
-                    }
-                    (Target::WallpaperFit, Direction::Right) => {
-                        self.focus(Target::WallpaperDim, controls)
-                    }
-                    (Target::WallpaperFit, Direction::Left) => {
-                        self.focus(Target::Sidebar(self.section), controls)
-                    }
-                    (Target::WallpaperDim, Direction::Up) => {
-                        self.focus(Target::NasBrowse, controls)
-                    }
-                    (Target::WallpaperDim, Direction::Left) => {
-                        self.focus(Target::WallpaperFit, controls)
-                    }
-                    (Target::WallpaperDim, Direction::Right) => {
-                        self.focus(Target::BackgroundType, controls)
-                    }
-                    (Target::BackgroundType, Direction::Left) => {
-                        self.focus(Target::WallpaperDim, controls)
-                    }
-                    (Target::BackgroundType, Direction::Up) => {
-                        self.focus(Target::NextWallpaper, controls)
-                    }
-                    _ => {}
-                }
-                return vec![];
-            }
-            if let Target::Background(index) = self.focus {
-                match direction {
-                    Direction::Right if index + 1 < self.background_count() => {
-                        self.focus(Target::Background(index + 1), controls);
-                        return vec![];
-                    }
-                    Direction::Right => return vec![],
-                    Direction::Left if index % 3 != 0 => {
-                        self.focus(Target::Background(index - 1), controls);
-                        return vec![];
-                    }
-                    Direction::Up => {
-                        self.focus(
-                            if index == 2 {
-                                Target::WallpaperCycle
-                            } else if index == 1 {
-                                Target::WallpaperGradient
-                            } else if index < 3 {
-                                Target::UploadWallpaper
-                            } else {
-                                Target::Background(index - 3)
-                            },
-                            controls,
-                        );
-                        return vec![];
-                    }
-                    Direction::Down => {
-                        if (index / 3 + 1) * 3 < self.background_count() {
-                            self.focus(
-                                Target::Background((index + 3).min(self.background_count() - 1)),
-                                controls,
-                            );
-                        } else {
-                            self.focus(Target::WallpaperSource, controls);
+            if self.backgrounds_page() && self.overlay.is_none() {
+                let rows = Self::background_rows();
+                let gallery = self.gallery_targets();
+                if let Some(index) = rows.iter().position(|row| *row == self.focus) {
+                    match direction {
+                        Direction::Up if index == 0 => self.focus(Target::SettingsMenu, controls),
+                        Direction::Up => self.focus(rows[index - 1].clone(), controls),
+                        Direction::Down if index + 1 < rows.len() => {
+                            self.focus(rows[index + 1].clone(), controls)
                         }
-                        return vec![];
+                        Direction::Down => {
+                            if let Some(first) = gallery.first() {
+                                self.focus(first.clone(), controls);
+                            }
+                        }
+                        Direction::Right if self.focus == Target::BackgroundColour => {
+                            return self.step_colour(true);
+                        }
+                        Direction::Left
+                            if self.focus == Target::BackgroundColour
+                                && self.colour_index() > 0 =>
+                        {
+                            return self.step_colour(false);
+                        }
+                        Direction::Left => self.focus(Target::Sidebar(1), controls),
+                        Direction::Right if self.focus == Target::NasBrowse => {
+                            return self.activate();
+                        }
+                        Direction::Right => {}
                     }
-                    _ => {}
+                    return vec![];
                 }
-            }
-            if self.focus == Target::UploadWallpaper {
-                match direction {
-                    Direction::Down => self.focus(Target::Background(0), controls),
-                    Direction::Up => self.focus(Target::SettingsMenu, controls),
-                    Direction::Left => self.focus(Target::Sidebar(1), controls),
-                    Direction::Right => self.focus(Target::WallpaperGradient, controls),
-                }
-                return vec![];
-            }
-            if self.focus == Target::WallpaperSource {
-                match direction {
-                    Direction::Up => {
-                        let count = self.background_count();
-                        self.focus(
-                            Target::Background(count.saturating_sub(1) / 3 * 3),
-                            controls,
-                        );
+                if let Some(index) = gallery.iter().position(|target| *target == self.focus) {
+                    let next = match direction {
+                        Direction::Left if index % 3 == 0 => Some(Target::Sidebar(1)),
+                        Direction::Left => Some(gallery[index - 1].clone()),
+                        Direction::Right if index + 1 < gallery.len() => {
+                            Some(gallery[index + 1].clone())
+                        }
+                        Direction::Up if index < 3 => Some(Target::BackgroundColour),
+                        Direction::Up => Some(gallery[index - 3].clone()),
+                        Direction::Down if (index / 3 + 1) * 3 < gallery.len() => {
+                            Some(gallery[(index + 3).min(gallery.len() - 1)].clone())
+                        }
+                        _ => None,
+                    };
+                    if let Some(next) = next {
+                        self.focus(next, controls);
                     }
-                    Direction::Left => self.focus(Target::Sidebar(1), controls),
-                    Direction::Right => self.focus(Target::NasBrowse, controls),
-                    Direction::Down => self.focus(Target::WallpaperFit, controls),
+                    return vec![];
                 }
-                return vec![];
-            }
-            if self.focus == Target::WallpaperGradient {
-                match direction {
-                    Direction::Right => self.focus(Target::WallpaperCycle, controls),
-                    Direction::Left => self.focus(Target::UploadWallpaper, controls),
-                    Direction::Up => self.focus(Target::SettingsMenu, controls),
-                    Direction::Down => self.focus(
-                        Target::Background(1.min(self.background_count().saturating_sub(1))),
-                        controls,
-                    ),
-                }
-                return vec![];
-            }
-            if self.focus == Target::WallpaperCycle {
-                match direction {
-                    Direction::Right => {}
-                    Direction::Left => self.focus(Target::WallpaperGradient, controls),
-                    Direction::Up => self.focus(Target::SettingsMenu, controls),
-                    Direction::Down => self.focus(
-                        Target::Background(2.min(self.background_count().saturating_sub(1))),
-                        controls,
-                    ),
-                }
-                return vec![];
             }
             if matches!(self.focus, Target::Nav(_)) && matches!(direction, Direction::Down) {
                 if self.page == Page::Settings {
@@ -3483,18 +3439,38 @@ impl State {
                 }
                 return self.pick_wallpaper(unix_now());
             }
-            Target::BackgroundType => {
-                let kind = self.preferences.background_type.next();
-                self.preferences.background_type = kind;
-                self.dirty = true;
-                let mut effects = vec![Effect::Save];
-                if !kind.videos() && self.video.is_some() {
-                    self.video = None;
-                    effects.extend(self.pick_wallpaper(unix_now()));
-                } else if kind.videos() && self.preferences.webdav.configured() && !self.nas_busy {
-                    effects.extend(self.pick_wallpaper(unix_now()));
+            Target::NasRefresh => {
+                if !self.preferences.webdav.configured() {
+                    self.notify(self.preferences.language.t("nasNotSetUp"));
+                    return vec![];
                 }
-                return effects;
+                self.nas_refreshing = true;
+                self.nas_error = None;
+                self.dirty = true;
+                return vec![Effect::NasCheck];
+            }
+            Target::BackgroundColour => {
+                let styles = crate::model::GRADIENT_STYLES;
+                self.preferences.gradient_style = styles[(self.colour_index() + 1) % styles.len()]
+                    .0
+                    .to_owned();
+                self.dirty = true;
+                return vec![Effect::Save];
+            }
+            Target::Cached(index) => {
+                let Some(item) = self
+                    .cached_pictures()
+                    .get(index)
+                    .map(|item| item.id.clone())
+                else {
+                    return vec![];
+                };
+                if item == self.preferences.background || self.nas_busy {
+                    return vec![];
+                }
+                self.nas_busy = true;
+                self.wallpaper_pending = Some((Instant::now(), "NAS", String::new()));
+                return vec![Effect::NasShow(item)];
             }
             Target::WallpaperFit => {
                 self.preferences.wallpaper_fit = self.preferences.wallpaper_fit.next();
@@ -3505,13 +3481,6 @@ impl State {
                     effects.extend(self.pick_wallpaper(unix_now()));
                 }
                 return effects;
-            }
-            Target::WallpaperDim => {
-                // 100 % → 90 % → … → 0 % → 100 %.
-                let dim = self.preferences.wallpaper_dim.min(100);
-                self.preferences.wallpaper_dim = if dim == 0 { 100 } else { dim - 10 };
-                self.dirty = true;
-                return vec![Effect::Save];
             }
             Target::NasView => {
                 self.preferences.nas_all_pictures = !self.preferences.nas_all_pictures;
@@ -4035,14 +4004,6 @@ impl State {
                     }
                     RESOLUTION_ROW => {
                         self.preferences.resolution_4k = !self.preferences.resolution_4k
-                    }
-                    GRADIENT_STYLE_ROW => {
-                        let styles = crate::model::GRADIENT_STYLES;
-                        let index = styles
-                            .iter()
-                            .position(|(id, _)| *id == self.preferences.gradient_style)
-                            .map_or(0, |index| (index + 1) % styles.len());
-                        self.preferences.gradient_style = styles[index].0.to_owned();
                     }
                     SLIDESHOW_ROW => {
                         let all = crate::model::SLIDESHOW_AFTER;

@@ -78,22 +78,9 @@ impl Assets {
         self.root.join(path).to_string_lossy().into_owned()
     }
 
-    /// The background picture on top: with the gradient unless it is off or dimmed to 0 %.
+    /// The background picture: with the gradient unless it is off.
     pub(crate) fn background(&self, state: &State, id: &str) -> String {
-        let shaded = state.preferences.wallpaper_gradient && state.preferences.wallpaper_dim > 0;
-        self.background_variant(state, id, shaded)
-    }
-
-    /// With the gradient partly dimmed: the plain picture below the shaded one, and how
-    /// strongly the shaded one covers it.
-    pub(crate) fn background_base(&self, state: &State, id: &str) -> Option<(String, f32)> {
-        let dim = state.preferences.wallpaper_dim.min(100);
-        (state.preferences.wallpaper_gradient && dim > 0 && dim < 100).then(|| {
-            (
-                self.background_variant(state, id, false),
-                f32::from(dim) / 100.,
-            )
-        })
+        self.background_variant(state, id, state.preferences.wallpaper_gradient)
     }
 
     /// A background without the gradient, as the slideshow shows it.
@@ -124,7 +111,12 @@ impl Assets {
 
     /// The gallery thumbnail of a built-in background, in the chosen colour style.
     pub(crate) fn builtin_thumbnail(&self, state: &State) -> String {
-        self.path(format!("thumbnails/{}.jpg", gradient_style(state)))
+        self.style_thumbnail(gradient_style(state))
+    }
+
+    /// A gradient style's small picture, for the default colour's dots.
+    fn style_thumbnail(&self, style: &str) -> String {
+        self.path(format!("thumbnails/{style}.jpg"))
     }
 
     fn width(&self, value: &str, style: TextStyle) -> f32 {
@@ -626,19 +618,10 @@ pub fn scene(state: &State, assets: &Assets, now: OffsetDateTime) -> Scene {
         return slideshow(state, assets, show, now);
     }
     let mut out = Scene::with_accent(state);
-    // One background at `alpha`: the plain picture, then the shaded one at the dim strength.
+    // One background at `alpha`.
     let background = |out: &mut Scene, id: &str, alpha: f32| {
         let screen = Rect::new(0., 0., 1920., 1080.);
-        let base = assets.background_base(state, id);
-        if let Some((plain, _)) = &base {
-            out.draw.push(if alpha >= 1. {
-                Draw::Image(plain.clone(), screen, 0., false)
-            } else {
-                Draw::TintedImage(plain.clone(), screen, 0., false, [1., 1., 1., alpha])
-            });
-        }
-        let top = alpha * base.map_or(1., |(_, strength)| strength);
-        out.draw.push(if top >= 1. {
+        out.draw.push(if alpha >= 1. {
             Draw::Image(assets.background(state, id), screen, 0., false)
         } else {
             Draw::TintedImage(
@@ -646,19 +629,11 @@ pub fn scene(state: &State, assets: &Assets, now: OffsetDateTime) -> Scene {
                 screen,
                 0.,
                 false,
-                [1., 1., 1., top],
+                [1., 1., 1., alpha],
             )
         });
     };
-    if state.video.is_some() {
-        // The video plays beneath the transparent window; the picture fades out above it.
-        if let Some(start) = state.video_started {
-            let alpha = 1. - (start.elapsed().as_secs_f32() / crate::state::VIDEO_FADE).min(1.);
-            if alpha > 0. {
-                background(&mut out, &state.preferences.background, alpha);
-            }
-        }
-    } else if let Some((previous, start)) = &state.previous_background {
+    if let Some((previous, start)) = &state.previous_background {
         background(&mut out, previous, 1.);
         let alpha = (start.elapsed().as_secs_f32() / state.background_fade).min(1.);
         background(&mut out, &state.preferences.background, alpha);
@@ -2914,8 +2889,9 @@ fn megabytes(bytes: u64) -> String {
     }
 }
 
-/// Below the gallery: storage, how the current background arrived, and the NAS state.
-fn background_info(out: &mut Scene, state: &State, y: f32) {
+/// Above the gallery, on glass: storage, how the current background arrived, and the NAS
+/// state. Returns the panel's height.
+fn background_info(out: &mut Scene, state: &State, y: f32) -> f32 {
     let language = state.preferences.language;
     let mut lines = Vec::new();
     if let Some((used, free)) = state.wallpaper_storage {
@@ -2954,32 +2930,32 @@ fn background_info(out: &mut Scene, state: &State, y: f32) {
     } else if state.nas_busy {
         lines.push(language.t("nasLoading").to_owned());
     }
-    lines.extend(nas_status_lines(state));
-    if let Some(status) = &state.video_status {
-        use crate::state::VideoStatus;
-        let name = |path: &str| crate::webdav::name(path).to_owned();
-        lines.push(match status {
-            VideoStatus::Starting(path) => {
-                language.format("videoStarting", &[("name", &name(path))])
-            }
-            VideoStatus::Playing(path) => language.format("videoPlaying", &[("name", &name(path))]),
-            VideoStatus::Failed(path, reason) => {
-                language.format("videoFailed", &[("name", &name(path)), ("reason", reason)])
-            }
-        });
+    if state.nas_refreshing {
+        lines.push(language.t("nasRefreshing").to_owned());
+    } else {
+        lines.extend(nas_status_lines(state));
+    }
+    if state.preferences.webdav.configured() && !state.nas_kept.is_empty() {
+        lines.push(language.format("nasKept", &[("count", &state.nas_kept.len().to_string())]));
     }
     if let Some(error) = &state.nas_error {
         lines.push(format!("{}: {error}", language.t("sourceNas")));
     }
+    if lines.is_empty() {
+        return 0.;
+    }
+    let height = 40. + lines.len() as f32 * 30. - 4.;
+    settings_surface(out, Rect::new(640., y, 1120., height), 20.);
     for (index, line) in lines.into_iter().enumerate() {
         out.text(
             line,
-            Rect::new(644., y + index as f32 * 30., 1110., 26.),
+            Rect::new(664.2, y + 20. + index as f32 * 30., 1072., 26.),
             text(17., 450, 0.),
-            c(0xf5f5f5, 0.62),
+            c(0xf5f5f5, 0.78),
             false,
         );
     }
+    height
 }
 
 /// What the NAS folder holds and what rotation uses from it.
@@ -2996,7 +2972,6 @@ fn nas_status_lines(state: &State) -> Vec<String> {
                 "nasSummary",
                 &[
                     ("count", &catalog.pictures.len().to_string()),
-                    ("videos", &catalog.videos.len().to_string()),
                     ("others", &catalog.others.to_string()),
                     ("folders", &(catalog.folders.len() + 1).to_string()),
                 ],
@@ -3203,18 +3178,6 @@ fn fit_value_width(assets: &Assets, language: Language) -> f32 {
         .ceil()
 }
 
-fn type_value_width(assets: &Assets, language: Language) -> f32 {
-    crate::model::BackgroundType::ALL
-        .into_iter()
-        .map(|kind| assets.width(language.t(kind.label_key()), text(18.4, 450, 0.)))
-        .fold(0., f32::max)
-        .ceil()
-}
-
-fn dim_value_width(assets: &Assets) -> f32 {
-    assets.width("100 %", text(18.4, 450, 0.)).ceil()
-}
-
 fn rotation_value_width(assets: &Assets, language: Language) -> f32 {
     ["stateOff", "rotationStart", "rotationQuarter"]
         .into_iter()
@@ -3262,8 +3225,6 @@ fn row(out: &mut Scene, state: &State, assets: &Assets, row: Row<'_>) {
         Target::WallpaperSource => Some(source_value_width(assets, state.preferences.language)),
         Target::NasView => Some(nas_view_value_width(assets, state.preferences.language)),
         Target::WallpaperFit => Some(fit_value_width(assets, state.preferences.language)),
-        Target::WallpaperDim => Some(dim_value_width(assets)),
-        Target::BackgroundType => Some(type_value_width(assets, state.preferences.language)),
         _ => None,
     };
     let right_inset = if let Some(width) = compact_value_width {
@@ -3353,12 +3314,7 @@ fn row(out: &mut Scene, state: &State, assets: &Assets, row: Row<'_>) {
     }
     let scrollable = !matches!(
         row.target,
-        Target::UploadWallpaper
-            | Target::WallpaperCycle
-            | Target::WallpaperGradient
-            | Target::WidgetAdd
-            | Target::WidgetReset
-            | Target::Widget(2)
+        Target::WidgetAdd | Target::WidgetReset | Target::Widget(2)
     );
     out.control(row.target, row.rect, scrollable);
 }
@@ -4400,269 +4356,7 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
                 );
             }
         }
-        1 => {
-            let actions_start = out.draw.len();
-            let upload_label = language.t("uploadWallpaper");
-            let upload_width = (assets.width(upload_label, text(20.8, 550, -0.02)) + 88.)
-                .ceil()
-                .min(520.);
-            let cycle_label = language.t("wallpaperCycle");
-            let gradient_label = language.t("wallpaperGradient");
-            let gradient_width = (assets.width(gradient_label, text(20.8, 550, -0.02))
-                + gradient_value_width(assets, language)
-                + 111.6)
-                .ceil()
-                .min(360.);
-            let cycle_width = (assets.width(cycle_label, text(20.8, 550, -0.02))
-                + rotation_value_width(assets, language)
-                + 111.6)
-                .ceil()
-                .min(520.);
-            let source_label = language.t("wallpaperSource");
-            let source_width = (assets.width(source_label, text(20.8, 550, -0.02))
-                + source_value_width(assets, language)
-                + 111.6)
-                .ceil()
-                .min(360.);
-            row(
-                out,
-                state,
-                assets,
-                Row {
-                    target: Target::WallpaperCycle,
-                    rect: Rect::new(1760. - cycle_width, 164.8, cycle_width, 64.),
-                    title: cycle_label,
-                    icon: Some(
-                        if state.preferences.wallpaper_cycle
-                            || state.preferences.wallpaper_random_start
-                        {
-                            "refresh"
-                        } else {
-                            "refresh-off"
-                        },
-                    ),
-                    value: Some(language.t(rotation_key(&state.preferences))),
-                    description: None,
-                    selected: false,
-                    chevron: false,
-                },
-            );
-            row(
-                out,
-                state,
-                assets,
-                Row {
-                    target: Target::WallpaperGradient,
-                    rect: Rect::new(
-                        1760. - cycle_width - 20. - gradient_width,
-                        164.8,
-                        gradient_width,
-                        64.,
-                    ),
-                    title: gradient_label,
-                    icon: Some(if state.preferences.wallpaper_gradient {
-                        "eye"
-                    } else {
-                        "eye-off"
-                    }),
-                    value: Some(language.t(gradient_value(&state.preferences))),
-                    description: None,
-                    selected: false,
-                    chevron: false,
-                },
-            );
-            row(
-                out,
-                state,
-                assets,
-                Row {
-                    target: Target::UploadWallpaper,
-                    rect: Rect::new(
-                        1760. - cycle_width - 40. - gradient_width - upload_width,
-                        164.8,
-                        upload_width,
-                        64.,
-                    ),
-                    title: upload_label,
-                    icon: Some("upload"),
-                    value: None,
-                    description: None,
-                    selected: false,
-                    chevron: false,
-                },
-            );
-            // Fixed actions sit above the gallery, without cutting off scrolling cards.
-            let actions = out.draw.split_off(actions_start);
-            for index in 0..state.background_count() {
-                let id = state.background_id(index).unwrap();
-                let custom = state.wallpapers.iter().find(|item| item.id == id);
-                let rect = Rect::new(
-                    640. + (index % 3) as f32 * 380.,
-                    252.8 + (index / 3) as f32 * 226.5 - s,
-                    360.,
-                    202.5,
-                );
-                out.shadow(rect, 16., 15., 3., 0.13);
-                out.image(
-                    custom.map_or_else(|| assets.builtin_thumbnail(state), |item| item.thumbnail()),
-                    rect,
-                    16.,
-                    false,
-                );
-                out.border(rect, 16., 1., c(0xffffff, 0.086));
-                if state.preferences.background == id {
-                    out.border(rect.inset(-2.), 18., 2., c(0xdedede, 1.));
-                    out.border(rect.inset(-7.), 23., 3., c(0xdedede, 0.10));
-                    let check = Rect::new(rect.x + rect.w - 28., rect.y + rect.h - 28., 21.6, 21.6);
-                    out.shape(check, 10.8, c(0xf3f3f3, 1.));
-                    out.icon(assets, "check", check.inset(3.6), c(0x333333, 1.));
-                }
-                if state.focus == Target::Background(index) {
-                    out.ring(rect, 16.);
-                }
-                out.control(Target::Background(index), rect, true);
-            }
-            let rows = state.background_count().div_ceil(3) as f32;
-            let below = 252.8 + rows * 226.5 + 4. - s;
-            row(
-                out,
-                state,
-                assets,
-                Row {
-                    target: Target::WallpaperSource,
-                    rect: Rect::new(640., below, source_width, 64.),
-                    title: source_label,
-                    icon: Some("tv"),
-                    value: Some(language.t(state.preferences.wallpaper_source.label_key())),
-                    description: None,
-                    selected: false,
-                    chevron: false,
-                },
-            );
-            let browse_label = language.t("nasBrowse");
-            let browse_width = (assets.width(browse_label, text(20.8, 550, -0.02)) + 140.)
-                .ceil()
-                .min(400.);
-            row(
-                out,
-                state,
-                assets,
-                Row {
-                    target: Target::NasBrowse,
-                    rect: Rect::new(660. + source_width, below, browse_width, 64.),
-                    title: browse_label,
-                    icon: Some("folder"),
-                    value: None,
-                    description: None,
-                    selected: false,
-                    chevron: true,
-                },
-            );
-            let next_label = language.t("nextPicture");
-            let next_width = (assets.width(next_label, text(20.8, 550, -0.02)) + 88.)
-                .ceil()
-                .min(360.);
-            row(
-                out,
-                state,
-                assets,
-                Row {
-                    target: Target::NextWallpaper,
-                    rect: Rect::new(680. + source_width + browse_width, below, next_width, 64.),
-                    title: next_label,
-                    icon: Some("refresh"),
-                    value: None,
-                    description: None,
-                    selected: false,
-                    chevron: false,
-                },
-            );
-            let fit_label = language.t("pictureFit");
-            let fit_width = (assets.width(fit_label, text(20.8, 550, -0.02))
-                + fit_value_width(assets, language)
-                + 111.6)
-                .ceil()
-                .min(400.);
-            row(
-                out,
-                state,
-                assets,
-                Row {
-                    target: Target::WallpaperFit,
-                    rect: Rect::new(640., below + 84., fit_width, 64.),
-                    title: fit_label,
-                    icon: Some("image"),
-                    value: Some(language.t(state.preferences.wallpaper_fit.label_key())),
-                    description: None,
-                    selected: false,
-                    chevron: false,
-                },
-            );
-            let dim_label = language.t("wallpaperDim");
-            let dim_width =
-                (assets.width(dim_label, text(20.8, 550, -0.02)) + dim_value_width(assets) + 111.6)
-                    .ceil()
-                    .min(400.);
-            let dim = state.preferences.wallpaper_dim.min(100);
-            let dim_rect = Rect::new(660. + fit_width, below + 84., dim_width, 64.);
-            row(
-                out,
-                state,
-                assets,
-                Row {
-                    target: Target::WallpaperDim,
-                    rect: dim_rect,
-                    title: dim_label,
-                    icon: Some("eye"),
-                    value: Some(&format!("{dim} %")),
-                    description: None,
-                    selected: false,
-                    chevron: false,
-                },
-            );
-            // A small slider along the bottom edge of the row.
-            let track = Rect::new(
-                dim_rect.x + 24.2,
-                dim_rect.y + dim_rect.h - 9.,
-                dim_rect.w - 48.4,
-                3.,
-            );
-            let focused = state.focus == Target::WallpaperDim;
-            out.shape(
-                track,
-                1.5,
-                c(if focused { 0x444444 } else { 0xffffff }, 0.18),
-            );
-            out.shape(
-                Rect::new(track.x, track.y, track.w * f32::from(dim) / 100., track.h),
-                1.5,
-                c(if focused { 0x444444 } else { 0xffffff }, 0.7),
-            );
-            let type_x = 680. + fit_width + dim_width;
-            let type_label = language.t("backgroundType");
-            let type_width = (assets.width(type_label, text(20.8, 550, -0.02))
-                + type_value_width(assets, language)
-                + 111.6)
-                .ceil()
-                .min(1760. - type_x);
-            row(
-                out,
-                state,
-                assets,
-                Row {
-                    target: Target::BackgroundType,
-                    rect: Rect::new(type_x, below + 84., type_width, 64.),
-                    title: type_label,
-                    icon: Some("sparkles"),
-                    value: Some(language.t(state.preferences.background_type.label_key())),
-                    description: None,
-                    selected: false,
-                    chevron: false,
-                },
-            );
-            background_info(out, state, below + 168.);
-            out.draw.extend(actions);
-        }
+        1 => backgrounds_settings(out, state, assets),
         INPUTS_SECTION => inputs_settings(out, state, assets),
         crate::state::APPEARANCE_SECTION => appearance_settings(out, state, assets),
         WIDGETS_SECTION => {
@@ -5226,12 +4920,179 @@ fn market_settings(out: &mut Scene, state: &State, assets: &Assets, kind: HomeWi
     }
 }
 
+/// Settings › Backgrounds: one row per option, the info on glass, then every picture on the TV.
+fn backgrounds_settings(out: &mut Scene, state: &State, assets: &Assets) {
+    let language = state.preferences.language;
+    let preferences = &state.preferences;
+    out.draw
+        .push(Draw::Clip(Some(state.backgrounds_viewport())));
+    let rows: [(Target, &str, &str, Option<&str>, bool); 9] = [
+        (
+            Target::WallpaperSource,
+            "wallpaperSource",
+            "tv",
+            Some(language.t(preferences.wallpaper_source.label_key())),
+            false,
+        ),
+        (Target::NasBrowse, "nasBrowse", "folder", None, true),
+        (Target::NasRefresh, "nasRefresh", "refresh", None, false),
+        (
+            Target::WallpaperFit,
+            "pictureFit",
+            "image",
+            Some(language.t(preferences.wallpaper_fit.label_key())),
+            false,
+        ),
+        (
+            Target::UploadWallpaper,
+            "uploadWallpaper",
+            "upload",
+            None,
+            false,
+        ),
+        (
+            Target::WallpaperCycle,
+            "wallpaperCycle",
+            if preferences.wallpaper_cycle || preferences.wallpaper_random_start {
+                "refresh"
+            } else {
+                "refresh-off"
+            },
+            Some(language.t(rotation_key(preferences))),
+            false,
+        ),
+        (Target::NextWallpaper, "nextPicture", "arrow", None, false),
+        (
+            Target::WallpaperGradient,
+            "wallpaperGradient",
+            if preferences.wallpaper_gradient {
+                "eye"
+            } else {
+                "eye-off"
+            },
+            Some(language.t(gradient_value(preferences))),
+            false,
+        ),
+        (
+            Target::BackgroundColour,
+            "gradientStyle",
+            "sparkles",
+            None,
+            false,
+        ),
+    ];
+    let mut y = 164.8 - state.scroll;
+    for (target, title, icon, value, chevron) in rows {
+        let rect = Rect::new(640., y, 1120., 72.);
+        let colour = target == Target::BackgroundColour;
+        row(
+            out,
+            state,
+            assets,
+            Row {
+                target,
+                rect,
+                title: language.t(title),
+                icon: Some(icon),
+                value,
+                description: None,
+                selected: false,
+                chevron,
+            },
+        );
+        if colour {
+            colour_dots(out, state, assets, rect);
+        }
+        y += 84.;
+    }
+    let info = background_info(out, state, y);
+    if info > 0. {
+        y += info + 24.;
+    }
+    let mut index = 0;
+    let mut tile = |out: &mut Scene, target: Target, path: String, current: bool| {
+        let rect = Rect::new(
+            640. + (index % 3) as f32 * 380.,
+            y + (index / 3) as f32 * 226.5,
+            360.,
+            202.5,
+        );
+        index += 1;
+        out.shadow(rect, 16., 15., 3., 0.13);
+        out.image(path, rect, 16., false);
+        out.border(rect, 16., 1., c(0xffffff, 0.086));
+        if current {
+            out.border(rect.inset(-2.), 18., 2., c(0xdedede, 1.));
+            out.border(rect.inset(-7.), 23., 3., c(0xdedede, 0.10));
+            let check = Rect::new(rect.x + rect.w - 28., rect.y + rect.h - 28., 21.6, 21.6);
+            out.shape(check, 10.8, c(0xf3f3f3, 1.));
+            out.icon(assets, "check", check.inset(3.6), c(0x333333, 1.));
+        }
+        if state.focus == target {
+            out.ring(rect, 16.);
+        }
+        out.control(target, rect, true);
+    };
+    for (position, item) in state.wallpapers.iter().enumerate() {
+        tile(
+            out,
+            Target::Background(position),
+            item.thumbnail(),
+            preferences.background == item.id,
+        );
+    }
+    for (position, item) in state.cached_pictures().into_iter().enumerate() {
+        tile(
+            out,
+            Target::Cached(position),
+            item.thumbnail(),
+            preferences.background == item.id,
+        );
+    }
+    if index == 0 {
+        out.text(
+            language.t("galleryEmpty"),
+            Rect::new(644., y, 1110., 26.),
+            text(17., 450, 0.),
+            c(0xf5f5f5, 0.62),
+            false,
+        );
+    }
+    out.draw.push(Draw::Clip(None));
+}
+
+/// The default colour's dots at the right of its row: every gradient style, the chosen one
+/// ringed.
+fn colour_dots(out: &mut Scene, state: &State, assets: &Assets, rect: Rect) {
+    let styles = crate::model::GRADIENT_STYLES;
+    let chosen = state.colour_index();
+    let focused = state.focus == Target::BackgroundColour;
+    let size = 30.;
+    let gap = 12.;
+    let width = styles.len() as f32 * (size + gap) - gap;
+    let mut x = rect.x + rect.w - 30. - width;
+    for (index, (id, _)) in styles.iter().enumerate() {
+        let dot = Rect::new(x, rect.y + (rect.h - size) / 2., size, size);
+        out.image(assets.style_thumbnail(id), dot, size / 2., false);
+        out.border(dot, size / 2., 1., c(0xffffff, 0.3));
+        if index == chosen {
+            let ring = if focused {
+                out.focused_ink(0x2c2c2c)
+            } else {
+                c(0xf3f3f3, 1.)
+            };
+            out.border(dot.inset(-4.), size / 2. + 4., 2.4, ring);
+        }
+        x += size + gap;
+    }
+}
+
 /// Settings › Appearance: accent swatches, then where the accent is used.
 fn appearance_settings(out: &mut Scene, state: &State, assets: &Assets) {
     use crate::appearance::{GRADIENTS, SOLIDS, swatch_colors, swatch_name};
     use crate::state::{
-        ACCENT_FOCUS_ROW, ACCENT_HEADLINE_ROW, ACCENT_NAV_ROW, GRADIENT_STYLE_ROW, NAS_POOL_ROW,
-        RESOLUTION_ROW, SHADOW_STRENGTH_ROW, SLIDE_CLOCK_ROW, SLIDE_INTERVAL_ROW, SLIDE_NAME_ROW,
+        ACCENT_FOCUS_ROW, ACCENT_HEADLINE_ROW, ACCENT_NAV_ROW, NAS_POOL_ROW, RESOLUTION_ROW,
+        SHADOW_STRENGTH_ROW, SLIDE_CLOCK_ROW, SLIDE_INTERVAL_ROW, SLIDE_NAME_ROW,
         SLIDE_TRANSITION_ROW, SLIDESHOW_ROW, WIDGET_SHADOW_ROW,
     };
     let language = state.preferences.language;
@@ -5344,10 +5205,6 @@ fn appearance_settings(out: &mut Scene, state: &State, assets: &Assets) {
     } else {
         format!("{} s", preferences.slideshow_interval)
     };
-    let style = crate::model::GRADIENT_STYLES
-        .iter()
-        .find(|(id, _)| *id == preferences.gradient_style)
-        .map_or("Midnight", |(_, name)| *name);
     let pool = if preferences.nas_pool == 0 {
         language.t("stateOff").to_owned()
     } else {
@@ -5386,12 +5243,6 @@ fn appearance_settings(out: &mut Scene, state: &State, assets: &Assets) {
             "nasPool",
             pool.as_str(),
             Some(language.t("nasPoolHint")),
-        ),
-        (
-            GRADIENT_STYLE_ROW,
-            "gradientStyle",
-            style,
-            Some(language.t("gradientStyleHint")),
         ),
         (
             SLIDESHOW_ROW,
@@ -6961,84 +6812,39 @@ mod tests {
     }
 
     #[test]
-    fn upload_button_padding_tracks_the_label_in_every_language() {
+    fn background_info_lines_sit_on_glass_and_colour_dots_show_every_style() {
         let assets = assets();
         let mut state = State::new(Preferences::default());
         state.open(2);
         state.section = 1;
-        for language in Language::ALL {
-            state.preferences.language = language;
-            let label = language.t("uploadWallpaper");
-            let label_width = assets.width(label, text(20.8, 550, -0.02));
-            let mut scene = Scene::new();
-            settings(&mut scene, &state, &assets);
-            let button = scene
-                .controls
-                .iter()
-                .find(|control| control.target == Target::UploadWallpaper)
-                .unwrap()
-                .rect;
-            let title = scene
+        let mut scene = Scene::new();
+        settings(&mut scene, &state, &assets);
+        let line = state.preferences.language.t("nasNotSetUp");
+        let rect = scene
+            .draw
+            .iter()
+            .find_map(|draw| match draw {
+                Draw::Text(value, rect, ..) if value == line => Some(*rect),
+                _ => None,
+            })
+            .unwrap();
+        let (x, y) = rect.center();
+        assert!(
+            scene
                 .draw
                 .iter()
-                .find_map(|draw| match draw {
-                    Draw::Text(value, rect, ..) if value == label => Some(rect),
-                    _ => None,
-                })
-                .unwrap();
-            let right_padding = button.x + button.w - title.x - label_width;
-            assert!((24.2..25.6).contains(&right_padding));
-        }
+                .any(|draw| matches!(draw, Draw::Glass(area, ..) if area.contains(x, y)))
+        );
+        let dots = scene
+            .draw
+            .iter()
+            .filter(|draw| {
+                matches!(draw, Draw::Image(path, rect, ..)
+                    if path.contains("thumbnails/") && rect.w == 30.)
+            })
+            .count();
+        assert_eq!(dots, crate::model::GRADIENT_STYLES.len());
     }
-
-    #[test]
-    fn auto_rotation_keeps_a_compact_gap_and_right_aligned_state() {
-        let assets = assets();
-        let mut state = State::new(Preferences::default());
-        state.open(2);
-        state.section = 1;
-        let label = state.preferences.language.t("wallpaperCycle");
-        let label_width = assets.width(label, text(20.8, 550, -0.02));
-        for enabled in [false, true] {
-            state.preferences.wallpaper_cycle = enabled;
-            let mut scene = Scene::new();
-            settings(&mut scene, &state, &assets);
-            let button = scene
-                .controls
-                .iter()
-                .find(|control| control.target == Target::WallpaperCycle)
-                .unwrap()
-                .rect;
-            let title = scene
-                .draw
-                .iter()
-                .find_map(|draw| match draw {
-                    Draw::Text(value, rect, ..) if value == label => Some(rect),
-                    _ => None,
-                })
-                .unwrap();
-            let state_label = state.preferences.language.t(if enabled {
-                "rotationQuarter"
-            } else {
-                "stateOff"
-            });
-            let (value, style) = scene
-                .draw
-                .iter()
-                .find_map(|draw| match draw {
-                    Draw::Text(label, rect, style, ..) if label == state_label => {
-                        Some((rect, style))
-                    }
-                    _ => None,
-                })
-                .unwrap();
-            assert!(style.align_right);
-            assert!((button.x + button.w - value.x - value.w - 24.2).abs() < 0.001);
-            assert!((24. ..25.).contains(&(value.x - title.x - label_width)));
-            assert!(button.w < 320.);
-        }
-    }
-
     #[test]
     fn greeting_widget_restores_legacy_names_on_home() {
         let assets = assets();

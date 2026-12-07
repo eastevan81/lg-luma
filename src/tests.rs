@@ -833,7 +833,7 @@ fn preferences_round_trip_and_corrupt_data_is_not_silently_overwritten() {
 fn gallery_and_grid_navigation_scroll_to_keep_focus_visible() {
     let mut state = ready();
     state.set_wallpapers(
-        (1..=9)
+        (1..=10)
             .map(|index| crate::wallpapers::Wallpaper {
                 id: format!("custom-{index:032x}"),
                 directory: PathBuf::from(format!("/preview/wallpapers/custom-{index:032x}")),
@@ -849,10 +849,9 @@ fn gallery_and_grid_navigation_scroll_to_keep_focus_visible() {
     assert_eq!(state.focus, Target::Background(3));
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::Background(6));
-    assert_eq!(state.scroll, 0., "the first three gallery rows fit");
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::Background(9));
-    assert!(state.scroll > 0., "the fourth gallery row must scroll");
+    assert!(state.scroll > 0., "the gallery below the rows must scroll");
     let control = controls(&state)
         .into_iter()
         .find(|c| c.target == state.focus)
@@ -898,7 +897,7 @@ fn pointer_focus_does_not_scroll_the_clicked_control() {
 fn gallery_right_crosses_rows_in_gallery_order() {
     let mut state = ready();
     state.set_wallpapers(
-        (1..=3)
+        (1..=4)
             .map(|index| crate::wallpapers::Wallpaper {
                 id: format!("custom-{index:032x}"),
                 directory: PathBuf::from(format!("/preview/wallpapers/custom-{index:032x}")),
@@ -1598,34 +1597,26 @@ fn input_visibility_has_explicit_choices_and_returns_to_the_same_input() {
 }
 
 #[test]
-fn background_sidebar_right_focuses_upload_and_ok_restores_the_applied_background() {
+fn background_sidebar_right_focuses_source_and_left_returns() {
     let mut state = ready();
     state.open(2);
     state.preferences.background = "midnight".into();
     state.focus = Target::Sidebar(1);
     state.section = 1;
     state.direction(Direction::Right, &controls(&state));
-    assert_eq!(state.focus, Target::UploadWallpaper);
+    assert_eq!(state.focus, Target::WallpaperSource);
     assert_eq!(state.preferences.background, "midnight");
     assert!(!state.preferences.wallpaper_cycle);
     assert!(state.overlay.is_none());
-    state.direction(Direction::Right, &controls(&state));
-    assert_eq!(state.focus, Target::WallpaperGradient);
-    state.direction(Direction::Right, &controls(&state));
-    assert_eq!(state.focus, Target::WallpaperCycle);
-    state.direction(Direction::Left, &controls(&state));
-    assert_eq!(state.focus, Target::WallpaperGradient);
-    state.direction(Direction::Left, &controls(&state));
-    assert_eq!(state.focus, Target::UploadWallpaper);
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::NasBrowse);
     state.direction(Direction::Left, &controls(&state));
     assert_eq!(state.focus, Target::Sidebar(1));
     state.direction(Direction::Right, &controls(&state));
-    assert_eq!(state.focus, Target::UploadWallpaper);
+    assert_eq!(state.focus, Target::WallpaperSource);
     state.back();
     state.activate();
-    assert_eq!(state.focus, Target::Background(0));
 }
-
 #[test]
 fn hidden_apps_stay_out_of_the_drawer_but_remain_manageable() {
     let mut state = ready();
@@ -4326,9 +4317,9 @@ fn nas_browser_opens_folders_ticks_pictures_and_goes_back_up() {
     state
         .nas_previews
         .insert("Sunset.png".into(), "previews/sunset.jpg".into());
-    // Backgrounds: Source › right › NAS pictures.
+    // Backgrounds: Source › down › Select pictures.
     state.focus = Target::WallpaperSource;
-    state.direction(Direction::Right, &controls(&state));
+    state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::NasBrowse);
     assert!(
         state.activate().is_empty(),
@@ -4398,42 +4389,61 @@ fn nas_browser_opens_folders_ticks_pictures_and_goes_back_up() {
 }
 
 #[test]
-fn backgrounds_next_picture_fit_and_dimming() {
+fn backgrounds_rows_colour_and_fit() {
     use crate::model::WallpaperFit;
     let mut state = ready();
     state.open(2);
     state.section = 1;
-    // Source › right › NAS pictures › right › Next picture; down › Dimming › left › Picture fit.
-    state.focus = Target::WallpaperSource;
+    // The sidebar enters at Source; every row is one step down, like the other menus.
+    state.focus = Target::Sidebar(1);
     state.direction(Direction::Right, &controls(&state));
-    state.direction(Direction::Right, &controls(&state));
-    assert_eq!(state.focus, Target::NextWallpaper);
-    state.direction(Direction::Down, &controls(&state));
-    assert_eq!(state.focus, Target::WallpaperDim);
-    state.direction(Direction::Left, &controls(&state));
-    assert_eq!(state.focus, Target::WallpaperFit);
-    state.direction(Direction::Up, &controls(&state));
     assert_eq!(state.focus, Target::WallpaperSource);
-    state.direction(Direction::Down, &controls(&state));
-    assert_eq!(state.focus, Target::WallpaperFit);
     let drawn = scene(&state);
-    for target in [
-        Target::NextWallpaper,
-        Target::WallpaperFit,
-        Target::WallpaperDim,
-    ] {
-        assert!(
-            drawn.controls.iter().any(|c| c.target == target),
+    for target in State::background_rows() {
+        let control = drawn
+            .controls
+            .iter()
+            .find(|c| c.target == target)
+            .unwrap_or_else(|| panic!("{target:?}"));
+        assert_eq!(
+            (control.rect.x, control.rect.w),
+            (640., 1120.),
             "{target:?}"
         );
     }
+    for target in State::background_rows().into_iter().skip(1) {
+        state.direction(Direction::Down, &controls(&state));
+        assert_eq!(state.focus, target);
+    }
+    // No gallery yet: Down stays on the last row.
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::BackgroundColour);
+    // Left and right move along the colours without wrapping; left at the first goes back.
+    assert_eq!(state.colour_index(), 0);
+    assert_eq!(
+        state.direction(Direction::Right, &controls(&state)),
+        vec![Effect::Save]
+    );
+    assert_eq!(state.preferences.gradient_style, "ocean");
+    state.direction(Direction::Left, &controls(&state));
+    assert_eq!(state.preferences.gradient_style, "midnight");
+    state.direction(Direction::Left, &controls(&state));
+    assert_eq!(state.focus, Target::Sidebar(1));
+    // The fallback background follows the colour.
+    state.preferences.gradient_style = "ember".into();
+    assert!(scene(&state).draw.iter().any(|draw| matches!(
+        draw,
+        crate::renderer::Draw::Image(path, rect, ..)
+            if rect.w >= 1920. && path.contains("ember")
+    )));
     // Picture fit cycles Fill → Fit → Stretch → Fill.
+    state.focus = Target::WallpaperFit;
     assert_eq!(state.activate(), vec![Effect::Save]);
     assert_eq!(state.preferences.wallpaper_fit, WallpaperFit::Fit);
     state.activate();
     state.activate();
     assert_eq!(state.preferences.wallpaper_fit, WallpaperFit::Fill);
-    // Next picture with TV pictures only: no NAS request (one built-in picture: no change).
+    // Next background picture with TV pictures only: no NAS request.
     state.focus = Target::NextWallpaper;
     assert!(!state.activate().contains(&Effect::NasPick));
     // With the NAS as the source it asks the NAS, once at a time.
@@ -4441,39 +4451,74 @@ fn backgrounds_next_picture_fit_and_dimming() {
     state.preferences.wallpaper_source = crate::model::WallpaperSource::Nas;
     assert_eq!(state.activate(), vec![Effect::NasPick]);
     assert!(state.activate().is_empty());
-    // Dimming steps down by 10 % and wraps from 0 % to 100 %.
-    state.focus = Target::WallpaperDim;
-    assert_eq!(state.preferences.wallpaper_dim, 100);
-    state.activate();
-    assert_eq!(state.preferences.wallpaper_dim, 90);
-    let full = |draw: &crate::renderer::Draw| match draw {
-        crate::renderer::Draw::Image(path, rect, ..) if rect.w >= 1920. => Some((path.clone(), 1.)),
-        crate::renderer::Draw::TintedImage(path, rect, _, _, tint) if rect.w >= 1920. => {
-            Some((path.clone(), tint[3]))
-        }
-        _ => None,
-    };
-    // Partly dimmed: the plain picture, then the shaded one over it at 90 %.
-    let layers: Vec<_> = scene(&state).draw.iter().filter_map(full).collect();
-    assert_eq!(layers.len(), 2, "{layers:?}");
-    assert!(layers[0].0.ends_with("-plain.jpg"), "{layers:?}");
-    assert_eq!(layers[0].1, 1.);
-    assert!(!layers[1].0.ends_with("-plain.jpg"));
-    assert!((layers[1].1 - 0.9).abs() < 0.001);
-    for _ in 0..9 {
-        state.activate();
-    }
-    assert_eq!(state.preferences.wallpaper_dim, 0);
-    // 0 %: only the plain picture.
-    let layers: Vec<_> = scene(&state).draw.iter().filter_map(full).collect();
-    assert_eq!(layers.len(), 1);
-    assert!(layers[0].0.ends_with("-plain.jpg"));
-    state.activate();
-    assert_eq!(state.preferences.wallpaper_dim, 100);
-    // 100 %: only the shaded picture, as before.
-    let layers: Vec<_> = scene(&state).draw.iter().filter_map(full).collect();
-    assert_eq!(layers.len(), 1);
-    assert!(!layers[0].0.ends_with("-plain.jpg"));
+}
+
+#[test]
+fn refresh_nas_forgets_missing_folders_and_kept_pictures_fill_the_gallery() {
+    let mut state = ready();
+    state.open(2);
+    state.section = 1;
+    state.preferences.webdav.url = "http://192.0.2.10:5005/home/".into();
+    state.preferences.wallpaper_source = crate::model::WallpaperSource::Nas;
+    state.preferences.nas_selection = vec!["Old/".into(), "New/".into(), "Gone.jpg".into()];
+    state.focus = Target::NasRefresh;
+    assert_eq!(state.activate(), vec![Effect::NasCheck]);
+    assert!(state.nas_refreshing);
+    // A full scan without Old/ and Gone.jpg: they are forgotten and a new picture is asked for.
+    state.nas_listed(Ok(crate::webdav::Catalog {
+        folders: vec!["New/".into()],
+        pictures: vec!["New/a.jpg".into(), "New/b.jpg".into()],
+        ..Default::default()
+    }));
+    assert!(!state.nas_refreshing);
+    assert_eq!(state.preferences.nas_selection, vec!["New/"]);
+    assert_eq!(state.deferred, vec![Effect::Save, Effect::NasPick]);
+    state.deferred.clear();
+    // A partial scan forgets nothing.
+    state.preferences.nas_selection.push("Elsewhere/".into());
+    state.nas_listed(Ok(crate::webdav::Catalog {
+        partial: true,
+        ..Default::default()
+    }));
+    assert_eq!(state.preferences.nas_selection.len(), 2);
+    // Kept pictures are gallery tiles below the rows; choosing one shows it.
+    state.nas_busy = false;
+    let directory = std::env::temp_dir();
+    state.nas_kept_changed(vec![
+        (
+            crate::wallpapers::Wallpaper::remote("nas-a".into(), directory.join("nas-a")),
+            "New/a.jpg".into(),
+        ),
+        (
+            crate::wallpapers::Wallpaper::remote("nas-b".into(), directory.join("nas-b")),
+            "New/b.jpg".into(),
+        ),
+    ]);
+    assert_eq!(
+        state.gallery_targets(),
+        vec![Target::Cached(0), Target::Cached(1)]
+    );
+    state.focus = Target::BackgroundColour;
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::Cached(0));
+    state.direction(Direction::Right, &controls(&state));
+    assert_eq!(state.focus, Target::Cached(1));
+    assert!(
+        scene(&state)
+            .controls
+            .iter()
+            .any(|c| c.target == Target::Cached(1))
+    );
+    assert_eq!(state.activate(), vec![Effect::NasShow("nas-b".into())]);
+    assert!(state.activate().is_empty());
+    // The picture was taken from the kept ones: focus stays in the gallery.
+    state.nas_kept_changed(vec![(
+        crate::wallpapers::Wallpaper::remote("nas-a".into(), directory.join("nas-a")),
+        "New/a.jpg".into(),
+    )]);
+    assert_eq!(state.focus, Target::Cached(0));
+    state.direction(Direction::Up, &controls(&state));
+    assert_eq!(state.focus, Target::BackgroundColour);
 }
 
 #[test]

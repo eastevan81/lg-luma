@@ -44,7 +44,6 @@ mod text_rendering;
 mod tile_editor;
 mod update;
 mod vector;
-mod video;
 mod view;
 mod wallpaper_cycle;
 mod wallpapers;
@@ -419,6 +418,7 @@ fn effects(
     for effect in effects {
         match effect {
             effect @ (Effect::NasPick
+            | Effect::NasShow(_)
             | Effect::ScreenSaver(_)
             | Effect::NasCheck
             | Effect::DeleteAllData
@@ -951,7 +951,6 @@ fn run() -> Result<(), String> {
         .to_path_buf();
     let nas_cache = data_directory.join("nas-cache");
     let mut webdav_service = webdav::Service::new(nas_cache.clone())?;
-    let mut video_player = video::Player::default();
     let mut last_preview_key = (None, false, Target::NasView, 0, false, false);
     let mut ha_service = home_assistant::Service::new()?;
     state.nas_wallpapers = webdav::cached(&nas_cache);
@@ -1607,28 +1606,6 @@ fn run() -> Result<(), String> {
             state.dirty = true;
         }
         // NAS pictures.
-        while let Ok(event) = video_player.receiver.try_recv() {
-            match event {
-                video::Event::Playing(name) if state.video_awaited(&name) => {
-                    eprintln!("Luma video: playing {name}");
-                    state.video_ready(name);
-                }
-                video::Event::Playing(name) => {
-                    eprintln!("Luma video: {name} is no longer wanted");
-                    video_player.stop();
-                }
-                video::Event::Failed(name, error) => {
-                    eprintln!("Luma video: {name} failed: {error}");
-                    state.video_failed(name, error);
-                }
-            }
-        }
-        if state.video.is_none()
-            && !matches!(state.video_status, Some(state::VideoStatus::Starting(_)))
-            && video_player.active()
-        {
-            video_player.stop();
-        }
         while let Ok(event) = webdav_service.receiver.try_recv() {
             match event {
                 webdav::Event::Ready { wallpaper, name } => {
@@ -1651,21 +1628,9 @@ fn run() -> Result<(), String> {
                             })
                             .collect();
                     }
-                    state.nas_catalog = Some(result);
-                    state.nas_browse_clamp();
-                    state.dirty = true;
+                    state.nas_listed(result);
                 }
-                webdav::Event::Video { url, name, poster } => {
-                    webdav_service.busy = false;
-                    // A same-name picture next to the video shows while the video starts.
-                    if let Some(poster) = poster {
-                        state.nas_ready(poster, name.clone());
-                        state.nas_busy = true;
-                    }
-                    eprintln!("Luma video: starting {name}");
-                    state.video_starting(name.clone());
-                    video_player.play(url, name);
-                }
+                webdav::Event::Kept(items) => state.nas_kept_changed(items),
                 webdav::Event::Preview(path) => {
                     let file = webdav_service.preview_path(&state.preferences.webdav, &path);
                     state.nas_previews.insert(path, file);
@@ -1719,13 +1684,16 @@ fn run() -> Result<(), String> {
                     selection: state.preferences.nas_selection.clone(),
                     exclude: String::new(),
                     fit: state.preferences.wallpaper_fit,
-                    // The slideshow shows pictures only.
-                    kind: if state.slideshow.is_some() {
-                        model::BackgroundType::Pictures
-                    } else {
-                        state.preferences.background_type
-                    },
                     pool: usize::from(state.preferences.nas_pool),
+                    prefer: None,
+                }),
+                state::Effect::NasShow(id) => webdav_service.send(webdav::Command::Pick {
+                    settings: state.preferences.webdav.clone(),
+                    selection: state.preferences.nas_selection.clone(),
+                    exclude: String::new(),
+                    fit: state.preferences.wallpaper_fit,
+                    pool: usize::from(state.preferences.nas_pool).max(1),
+                    prefer: Some(id),
                 }),
                 state::Effect::ScreenSaver(hold) => screen_saver.hold(hold),
                 state::Effect::Save => {
@@ -2701,7 +2669,6 @@ fn run() -> Result<(), String> {
                     }
                     damage
                 });
-                renderer.transparent = state.video.is_some();
                 renderer.render(&scene.draw, width, height, damage);
                 // Time from a background change to its first frame on screen.
                 if let Some((started, source, name)) = state.wallpaper_pending.clone()

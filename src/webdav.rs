@@ -5,7 +5,6 @@
 //! folder browser in Settings › Backgrounds › NAS pictures.
 //! Credentials stay on the TV; nothing here runs on the SDL thread.
 
-use crate::model::BackgroundType;
 use crate::model::WebDavSettings;
 use crate::wallpapers::Wallpaper;
 use std::{
@@ -35,9 +34,7 @@ const MAX_WANTED: usize = 120;
 pub struct Catalog {
     pub folders: Vec<String>,
     pub pictures: Vec<String>,
-    /// Videos for the experimental video background (MP4, MKV, MOV, WebM, M4V).
-    pub videos: Vec<String>,
-    /// Other files (documents, archives…); hidden and system files are not counted.
+    /// Other files (documents, videos, archives…); hidden and system files are not counted.
     pub others: usize,
     /// The scan stopped at a limit (time, folders, files or an unreadable subfolder).
     pub partial: bool,
@@ -66,15 +63,6 @@ impl Catalog {
                 .map(String::as_str)
                 .collect(),
         )
-    }
-
-    /// The videos rotation may use, from the chosen folders (all when nothing is chosen).
-    pub fn chosen_videos(&self, selection: &[String]) -> Vec<&str> {
-        self.videos
-            .iter()
-            .filter(|path| selection.is_empty() || included(path, selection))
-            .map(String::as_str)
-            .collect()
     }
 
     /// The pictures rotation may use: all of them when nothing is chosen.
@@ -114,12 +102,13 @@ pub enum Command {
         selection: Vec<String>,
         exclude: String,
         fit: crate::model::WallpaperFit,
-        /// Pictures, videos or both (videos are experimental).
-        kind: crate::model::BackgroundType,
         /// How many prepared pictures to keep ready on the TV (0: none).
         pool: usize,
+        /// Show this kept picture (its folder name in the cache) instead of a random one.
+        prefer: Option<String>,
     },
-    /// Scan the folder again and report what it holds.
+    /// Scan the folder again and report what it holds. Kept pictures whose NAS file is gone
+    /// are removed.
     Check(WebDavSettings),
 }
 
@@ -130,14 +119,8 @@ pub enum Event {
         name: String,
     },
     Listed(Result<Catalog, String>),
-    /// A NAS video to play as the background. `url` carries the NAS login for the TV's media
-    /// player: never log or save it.
-    Video {
-        url: String,
-        name: String,
-        /// The prepared start frame: a picture with the video's name (clip.mp4, clip.jpg).
-        poster: Option<Wallpaper>,
-    },
+    /// The pictures kept ready on the TV, oldest first, with their NAS paths.
+    Kept(Vec<(Wallpaper, String)>),
     Failed(String),
     /// A preview for this picture is now in the cache.
     Preview(String),
@@ -410,13 +393,6 @@ fn entries(xml: &str) -> Vec<(String, bool)> {
         .collect()
 }
 
-pub fn is_video(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    [".mp4", ".mkv", ".mov", ".webm", ".m4v"]
-        .iter()
-        .any(|ext| lower.ends_with(ext))
-}
-
 pub fn is_picture(path: &str) -> bool {
     let lower = path.to_ascii_lowercase();
     [".jpg", ".jpeg", ".png", ".webp"]
@@ -436,35 +412,6 @@ pub fn url_of(settings: &WebDavSettings, path: &str) -> String {
         "{}/{}",
         settings.url.trim().trim_end_matches('/'),
         percent_encode(path)
-    )
-}
-
-/// The video's URL with the NAS login in it, for the TV's media player (which cannot send an
-/// Authorization header).
-pub fn media_url(settings: &WebDavSettings, path: &str) -> String {
-    let url = url_of(settings, path);
-    let user = settings.username.trim();
-    if user.is_empty() {
-        return url;
-    }
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return url;
-    };
-    let encode = |text: &str| {
-        text.bytes()
-            .map(|byte| {
-                if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
-                    (byte as char).to_string()
-                } else {
-                    format!("%{byte:02X}")
-                }
-            })
-            .collect::<String>()
-    };
-    format!(
-        "{scheme}://{}:{}@{rest}",
-        encode(user),
-        encode(&settings.password)
     )
 }
 
@@ -529,7 +476,6 @@ pub fn scan(
     let mut catalog = Catalog::default();
     let mut folders = BTreeSet::new();
     let mut pictures = BTreeSet::new();
-    let mut videos = BTreeSet::new();
     let mut queue = VecDeque::from([(String::new(), 0)]);
     let mut visited = 0;
     while let Some((folder, depth)) = queue.pop_front() {
@@ -570,10 +516,6 @@ pub fn scan(
                 } else {
                     pictures.insert(relative.to_owned());
                 }
-            } else if is_video(relative) {
-                if videos.len() < MAX_FILES {
-                    videos.insert(relative.to_owned());
-                }
             } else {
                 catalog.others += 1;
             }
@@ -581,7 +523,6 @@ pub fn scan(
     }
     catalog.folders = folders.into_iter().collect();
     catalog.pictures = pictures.into_iter().collect();
-    catalog.videos = videos.into_iter().collect();
     Ok(catalog)
 }
 
@@ -595,9 +536,8 @@ pub fn summary(catalog: &Catalog) -> String {
         )
     } else {
         format!(
-            "Connected · {}{more} pictures · {} videos · {} other files in {} folders.",
+            "Connected · {}{more} pictures · {} other files in {} folders.",
             catalog.pictures.len(),
-            catalog.videos.len(),
             catalog.others,
             catalog.folders.len() + 1
         )
@@ -647,7 +587,6 @@ fn download(agent: &ureq::Agent, settings: &WebDavSettings, url: &str) -> Result
 
 /// NAS pictures already shown in this round of the shuffle bag (one path per line).
 const SHUFFLE_FILE: &str = "shuffle.txt";
-const VIDEO_SHUFFLE_FILE: &str = "shuffle-videos.txt";
 
 fn with_previews(cache: &Path, settings: &WebDavSettings, mut catalog: Catalog) -> Catalog {
     catalog.previews = catalog
@@ -666,9 +605,10 @@ fn worker(cache: &Path, commands: &mpsc::Receiver<Command>, events: &mpsc::Sende
     let mut bag: Vec<String> = std::fs::read_to_string(cache.join(SHUFFLE_FILE))
         .map(|text| text.lines().map(str::to_owned).collect())
         .unwrap_or_default();
-    let mut video_bag: Vec<String> = std::fs::read_to_string(cache.join(VIDEO_SHUFFLE_FILE))
-        .map(|text| text.lines().map(str::to_owned).collect())
-        .unwrap_or_default();
+    // Left over from video backgrounds (3.17 and older).
+    let _ = std::fs::remove_dir_all(cache.join("posters"));
+    let _ = std::fs::remove_file(cache.join("shuffle-videos.txt"));
+    let _ = events.send(Event::Kept(kept(cache)));
     // Kept-ready pictures are prepared one at a time while no command waits.
     let mut refill: Option<Refill> = None;
     loop {
@@ -680,6 +620,7 @@ fn worker(cache: &Path, commands: &mpsc::Receiver<Command>, events: &mpsc::Sende
                     if refill_pool(&agent, cache, &mut listing, &mut bag, &last, &job) {
                         refill = Some(job);
                     }
+                    let _ = events.send(Event::Kept(kept(cache)));
                     continue;
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -690,19 +631,26 @@ fn worker(cache: &Path, commands: &mpsc::Receiver<Command>, events: &mpsc::Sende
                 Err(_) => break,
             }
         };
-        let (settings, pick, selection, exclude, fit, kind, pool) = match command {
+        let (settings, pick, selection, exclude, fit, pool, prefer) = match command {
             Command::Pick {
                 settings,
                 selection,
                 exclude,
                 fit,
-                kind,
                 pool,
-            } => (settings, true, selection, exclude, fit, kind, pool),
+                prefer,
+            } => (settings, true, selection, exclude, fit, pool, prefer),
             Command::Check(settings) => {
                 listing = None;
-                let (fit, kind) = Default::default();
-                (settings, false, vec![], String::new(), fit, kind, 0)
+                (
+                    settings,
+                    false,
+                    vec![],
+                    String::new(),
+                    Default::default(),
+                    0,
+                    None,
+                )
             }
         };
         if !settings.configured() || !valid_url(&settings.url) {
@@ -727,16 +675,17 @@ fn worker(cache: &Path, commands: &mpsc::Receiver<Command>, events: &mpsc::Sende
             }
         }
         // A kept-ready picture shows at once, without waiting for the NAS.
-        let picture = match kind {
-            BackgroundType::Pictures => true,
-            BackgroundType::Videos => false,
-            BackgroundType::Both => !crate::wallpaper_cycle::coin(),
-        };
-        if pick && pool > 0 && picture {
+        if pick && pool > 0 {
             let current = if exclude.is_empty() { &last } else { &exclude };
-            if let Some((wallpaper, name)) =
-                take_pooled(cache, &pool_key(&settings, fit), &selection, current)
-            {
+            let taken = take_pooled(
+                cache,
+                &pool_key(&settings, fit),
+                &selection,
+                current,
+                prefer.as_deref(),
+            );
+            let _ = events.send(Event::Kept(kept(cache)));
+            if let Some((wallpaper, name)) = taken {
                 eprintln!(
                     "Luma NAS: {name} from the kept pictures in {} ms",
                     started.elapsed().as_millis()
@@ -754,6 +703,10 @@ fn worker(cache: &Path, commands: &mpsc::Receiver<Command>, events: &mpsc::Sende
             match scan(&agent, &settings, SCAN_TIME) {
                 Ok(catalog) => {
                     let catalog = with_previews(cache, &settings, catalog);
+                    if !catalog.partial {
+                        prune_pool(cache, &catalog);
+                        let _ = events.send(Event::Kept(kept(cache)));
+                    }
                     if pick {
                         let _ = events.send(Event::Listed(Ok(catalog.clone())));
                     }
@@ -772,42 +725,6 @@ fn worker(cache: &Path, commands: &mpsc::Receiver<Command>, events: &mpsc::Sende
         let catalog = &listing.as_ref().unwrap().2;
         if !pick {
             let _ = events.send(Event::Listed(Ok(catalog.clone())));
-            continue;
-        }
-        // Experimental video background: Videos always, Both about half of the time.
-        let videos = catalog.chosen_videos(&selection);
-        let want_video = match kind {
-            BackgroundType::Pictures => false,
-            BackgroundType::Videos => true,
-            BackgroundType::Both => {
-                crate::wallpaper_cycle::coin() || catalog.chosen(&selection).is_empty()
-            }
-        };
-        if want_video && !videos.is_empty() {
-            let names: Vec<String> = videos.iter().map(|path| path.to_string()).collect();
-            let path = crate::wallpaper_cycle::shuffle(&names, &mut video_bag, &last)
-                .unwrap_or_else(|| names[0].clone());
-            let _ = std::fs::write(
-                cache.join(VIDEO_SHUFFLE_FILE),
-                video_bag.join(
-                    "
-",
-                ),
-            );
-            eprintln!("Luma NAS: video {path}");
-            let poster = poster(&agent, cache, &settings, catalog, &path, fit);
-            last = path.clone();
-            let _ = events.send(Event::Video {
-                url: media_url(&settings, &path),
-                name: path,
-                poster,
-            });
-            continue;
-        }
-        if want_video && kind == BackgroundType::Videos {
-            let _ = events.send(Event::Failed(
-                "No MP4, MKV, MOV or WebM videos were found in the chosen NAS folders.".into(),
-            ));
             continue;
         }
         let files = catalog.chosen(&selection);
@@ -916,16 +833,22 @@ fn pooled(cache: &Path, key: &str, selection: &[String]) -> Vec<(PathBuf, String
         .collect()
 }
 
-/// Moves the oldest kept picture (not the one on screen) next to the shown ones.
+/// Moves a kept picture next to the shown ones: `prefer` (its folder name) when given,
+/// otherwise the oldest that is not the one on screen.
 fn take_pooled(
     cache: &Path,
     key: &str,
     selection: &[String],
     current: &str,
+    prefer: Option<&str>,
 ) -> Option<(Wallpaper, String)> {
-    let (directory, name) = pooled(cache, key, selection)
-        .into_iter()
-        .find(|(_, name)| name != current)?;
+    let pool = pooled(cache, key, selection);
+    let (directory, name) = match prefer {
+        Some(id) => pool
+            .into_iter()
+            .find(|(directory, _)| directory.file_name().is_some_and(|name| name == id))?,
+        None => pool.into_iter().find(|(_, name)| name != current)?,
+    };
     // The TV keeps the picture on screen (to fade from) and the new one.
     crate::wallpapers::keep_newest_remote(cache, 1);
     let id = directory.file_name()?.to_string_lossy().into_owned();
@@ -937,63 +860,38 @@ fn take_pooled(
     Some((Wallpaper::remote(id, target), name))
 }
 
-/// Start frames of videos, kept like the ready pictures.
-const POSTER_DIR: &str = "posters";
-const MAX_POSTERS: usize = 20;
-
-/// The picture with the same name as `video` (clip.mp4 → clip.jpg), if the folder has one.
-pub fn poster_of<'a>(catalog: &'a Catalog, video: &str) -> Option<&'a str> {
-    let stem = video.rsplit_once('.').map_or(video, |(stem, _)| stem);
-    catalog.pictures.iter().map(String::as_str).find(|picture| {
-        picture
-            .rsplit_once('.')
-            .is_some_and(|(other, _)| other == stem)
-    })
+/// Every kept picture, oldest first, with its NAS path. Nothing is removed.
+pub fn kept(cache: &Path) -> Vec<(Wallpaper, String)> {
+    let Ok(entries) = std::fs::read_dir(cache.join(POOL_DIR)) else {
+        return vec![];
+    };
+    let mut items: Vec<_> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            let source = std::fs::read_to_string(path.join(POOL_SOURCE)).ok()?;
+            let name = source.lines().nth(1)?.to_owned();
+            if name.is_empty() || !path.join("thumbnail.jpg").is_file() {
+                return None;
+            }
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            let id = entry.file_name().to_string_lossy().into_owned();
+            Some((modified, Wallpaper::remote(id, path), name))
+        })
+        .collect();
+    items.sort_by_key(|(modified, _, _)| *modified);
+    items
+        .into_iter()
+        .map(|(_, item, name)| (item, name))
+        .collect()
 }
 
-/// The prepared start frame for `video`: from the TV when it was prepared before, otherwise
-/// downloaded and prepared now. None when the video has no same-name picture.
-fn poster(
-    agent: &ureq::Agent,
-    cache: &Path,
-    settings: &WebDavSettings,
-    catalog: &Catalog,
-    video: &str,
-    fit: crate::model::WallpaperFit,
-) -> Option<Wallpaper> {
-    let picture = poster_of(catalog, video)?;
-    let directory = cache.join(POSTER_DIR);
-    let source = format!("{}\n{picture}\n", pool_key(settings, fit));
-    let known = std::fs::read_dir(&directory).ok().and_then(|entries| {
-        entries.flatten().map(|entry| entry.path()).find(|path| {
-            std::fs::read_to_string(path.join(POOL_SOURCE)).is_ok_and(|text| text == source)
-                && path.join("wallpaper.jpg").is_file()
-        })
-    });
-    if let Some(path) = known {
-        eprintln!("Luma NAS: start frame {picture} from the TV");
-        // A new file marks it as recently used.
-        let _ = std::fs::remove_file(path.join("shown"));
-        let _ = std::fs::write(path.join("shown"), b"");
-        let id = path.file_name()?.to_string_lossy().into_owned();
-        return Some(Wallpaper::remote(id, path));
-    }
-    let started = Instant::now();
-    let result = download(agent, settings, &url_of(settings, picture))
-        .and_then(|bytes| crate::wallpapers::prepare_pooled(&directory, &bytes, fit));
-    match result {
-        Ok(wallpaper) => {
-            let _ = std::fs::write(wallpaper.directory.join(POOL_SOURCE), source);
-            crate::wallpapers::keep_newest_remote(&directory, MAX_POSTERS);
-            eprintln!(
-                "Luma NAS: start frame {picture} ready in {} ms",
-                started.elapsed().as_millis()
-            );
-            Some(wallpaper)
-        }
-        Err(error) => {
-            eprintln!("Luma NAS: start frame {picture} failed: {error}");
-            None
+/// Removes kept pictures whose file is no longer on the NAS (after a full scan).
+fn prune_pool(cache: &Path, catalog: &Catalog) {
+    for (item, name) in kept(cache) {
+        if !catalog.pictures.contains(&name) {
+            eprintln!("Luma NAS: {name} is gone, no longer kept");
+            let _ = std::fs::remove_dir_all(&item.directory);
         }
     }
 }
@@ -1020,6 +918,9 @@ fn refill_pool(
     if !fresh {
         match scan(agent, settings, SCAN_TIME) {
             Ok(catalog) => {
+                if !catalog.partial {
+                    prune_pool(cache, &catalog);
+                }
                 *listing = Some((
                     listing_key,
                     Instant::now(),
@@ -1278,11 +1179,7 @@ mod tests {
             password: "wrong".into(),
         };
         service.send(Command::Check(wrong));
-        match service
-            .receiver
-            .recv_timeout(Duration::from_secs(20))
-            .unwrap()
-        {
+        match next(&service, 20) {
             Event::Listed(Err(error)) => assert!(error.contains("password"), "{error}"),
             _ => panic!("expected a refused listing"),
         }
@@ -1292,11 +1189,7 @@ mod tests {
             password: "secret".into(),
         };
         service.send(Command::Check(settings.clone()));
-        match service
-            .receiver
-            .recv_timeout(Duration::from_secs(20))
-            .unwrap()
-        {
+        match next(&service, 20) {
             Event::Listed(Ok(catalog)) => {
                 assert_eq!(catalog.folders, vec!["Photos/"]);
                 assert_eq!(
@@ -1308,7 +1201,7 @@ mod tests {
                 assert_eq!(catalog.others, 1);
                 assert_eq!(
                     summary(&catalog),
-                    "Connected · 2 pictures · 0 videos · 1 other files in 2 folders."
+                    "Connected · 2 pictures · 1 other files in 2 folders."
                 );
             }
             _ => panic!("expected a listing"),
@@ -1318,14 +1211,10 @@ mod tests {
             selection: vec!["Photos/".into()],
             exclude: String::new(),
             fit: Default::default(),
-            kind: Default::default(),
             pool: 0,
+            prefer: None,
         });
-        match service
-            .receiver
-            .recv_timeout(Duration::from_secs(120))
-            .unwrap()
-        {
+        match next(&service, 120) {
             Event::Ready { wallpaper, name } => {
                 assert_eq!(name, "Photos/Sea view.jpg");
                 assert!(wallpaper.id.starts_with("nas-"));
@@ -1336,11 +1225,7 @@ mod tests {
             _ => panic!("expected a picture"),
         }
         service.want(&settings, vec!["Photos/Sea view.jpg".into()]);
-        match service
-            .receiver
-            .recv_timeout(Duration::from_secs(120))
-            .unwrap()
-        {
+        match next(&service, 120) {
             Event::Preview(path) => assert_eq!(path, "Photos/Sea view.jpg"),
             _ => panic!("expected a preview"),
         }
@@ -1350,11 +1235,7 @@ mod tests {
         assert_eq!((image.width(), image.height()), (480, 270));
         // A fresh check knows the preview already exists.
         service.send(Command::Check(settings.clone()));
-        match service
-            .receiver
-            .recv_timeout(Duration::from_secs(20))
-            .unwrap()
-        {
+        match next(&service, 20) {
             Event::Listed(Ok(catalog)) => {
                 assert_eq!(catalog.previews, vec!["Photos/Sea view.jpg"]);
             }
@@ -1368,15 +1249,11 @@ mod tests {
                 selection: vec![],
                 exclude: String::new(),
                 fit: Default::default(),
-                kind: Default::default(),
                 pool: 1,
+                prefer: None,
             });
             loop {
-                match service
-                    .receiver
-                    .recv_timeout(Duration::from_secs(120))
-                    .unwrap()
-                {
+                match next(service, 120) {
                     Event::Ready { wallpaper, name } => break (wallpaper, name),
                     Event::Failed(error) => panic!("{error}"),
                     _ => {}
@@ -1398,19 +1275,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&cache);
     }
 
-    #[test]
-    fn videos_find_their_same_name_start_frame() {
-        let catalog = Catalog {
-            pictures: vec![
-                "a/clip.jpg".into(),
-                "a/clip2.png".into(),
-                "b/clip.png".into(),
-            ],
-            videos: vec!["a/clip.mp4".into(), "a/other.mov".into()],
-            ..Catalog::default()
-        };
-        assert_eq!(poster_of(&catalog, "a/clip.mp4"), Some("a/clip.jpg"));
-        assert_eq!(poster_of(&catalog, "a/other.mov"), None);
+    /// The next event, skipping the kept-picture reports that come with every command.
+    fn next(service: &Service, seconds: u64) -> Event {
+        loop {
+            match service
+                .receiver
+                .recv_timeout(Duration::from_secs(seconds))
+                .unwrap()
+            {
+                Event::Kept(_) => {}
+                event => return event,
+            }
+        }
     }
 
     #[test]

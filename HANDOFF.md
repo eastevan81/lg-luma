@@ -1,4 +1,4 @@
-# Handoff: LumaEast 3.17.0 (branch `dev-3.15`)
+# Handoff: LumaEast 3.17.1 (branch `dev-3.15`)
 
 Personal fork of ecklf/lg-luma. App ID `com.east.luma`, title "LumaEast", installs beside the
 stock Luma. `main` holds the working stage 1 (3.14.0) and the Homebrew feed in `repo/`. This branch
@@ -119,9 +119,30 @@ the ends the plain and shaded pictures are both drawn).
   `responseScreenSaverRequest` with `ack: false` only while the slideshow runs (true otherwise).
   Falls back to a root `luna-send -a` subscription if refused. Unverified on the TV.
 
+3.17.1 (built locally, unit tests pass; **not yet pushed, CI not run, not TV-tested**):
+
+- Backgrounds page rebuilt as full-width rows like the other menus, top to bottom: Source,
+  Select pictures (was NAS pictures; opens the folder browser), Refresh NAS, Picture fit, Upload,
+  Rotation, Next background picture, Gradient, Default colour. The whole page scrolls inside the
+  settings clip (`backgrounds_viewport` = `app_settings_viewport`); no fixed top-right buttons.
+- Default colour: moved from Appearance to the last row; left and right step through the 14
+  gradient styles (dots are the style thumbnails), OK steps on and wraps.
+- The info lines (storage, last background, NAS state, kept count, errors) sit on a glass panel.
+- Gallery below: uploads (`Target::Background`), then the NAS picture on screen and the kept ones
+  (`Target::Cached`, from the worker's `Event::Kept`). Choosing a kept one sends
+  `Command::Pick { prefer }`, which takes that picture from the pool. The built-in tile is gone;
+  `midnight` stays the default and fallback background.
+- Refresh NAS sends a fresh Check. Any full (not partial) scan removes kept pictures whose file is
+  gone and forgets chosen folders or pictures that no longer exist; after Refresh a new picture is
+  picked, which also restarts the refill.
+- Removed: Dimming (`wallpaper_dim`), Type (`background_type`) and all video playback
+  (`src/video.rs`, `Event::Video`, start frames, the transparent clear). Old preference keys are
+  ignored; `nas-cache/posters` and `shuffle-videos.txt` are deleted at start.
+
 ## Still to do
 
-1. Test 3.17.0 on the TV: video error text, the slideshow, the screen saver hold.
+1. Test 3.17.1 on the TV: the new Backgrounds page, Refresh NAS after deleting a folder, choosing a
+   kept picture, the default colour dots; also the 3.17.0 slideshow and screen saver hold.
 2. Ask the owner before any further push, CI run or publish.
 
 ## Building without nix (what worked in a sandbox without static.rust-lang.org)

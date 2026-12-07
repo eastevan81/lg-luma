@@ -87,7 +87,21 @@ fn focused_corner_settings_and_wallpaper_actions_keep_dark_labels() {
         }
         state.open(2);
         state.section = 1;
-        let id = crate::model::BACKGROUNDS[0].0.to_owned();
+        let upload = crate::wallpapers::Wallpaper {
+            id: format!("custom-{:032x}", 1),
+            directory: std::path::PathBuf::from(format!("/preview/wallpapers/custom-{:032x}", 1)),
+            has_original: true,
+            has_subtle: false,
+        };
+        let id = upload.id.clone();
+        state.set_wallpapers(vec![upload]);
+        // Scroll the tile up, as remote focus would, so the popup sits beside it.
+        let tile = controls(&state)
+            .into_iter()
+            .find(|c| c.target == Target::Background(0))
+            .unwrap()
+            .rect;
+        state.scroll = tile.y - 300.;
         state.overlay = Some(crate::state::Overlay::BackgroundOptions {
             id,
             restore: Target::Background(0),

@@ -208,11 +208,11 @@ try {
   await fs.writeFile(path.join(customDirectory, 'metadata.json'), JSON.stringify({ id: customId }));
   const background = await scenario('zh-background', backgroundsPage);
   for (const key of ['background', 'uploadWallpaper']) contains(background, key, 'zh');
-  assert.deepEqual(background.focus, { Background: 0 });
+  assert.equal(background.focus, 'WallpaperSource');
   // Background thumbnails have no captions; their actions are translated in the popup.
   const backgroundOptions = await scenario(
     'zh-background-options',
-    `${backgroundsPage},right,enter`,
+    `${backgroundsPage}${',down'.repeat(9)},enter`,
   );
   assert.equal(backgroundOptions.modal, true);
   assert.equal(backgroundOptions.focus, 'UseBackground');
