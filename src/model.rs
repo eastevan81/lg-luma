@@ -590,11 +590,7 @@ pub struct Preferences {
     pub nas_all_pictures: bool,
     /// How NAS pictures that are not 16:9 fill the screen.
     pub wallpaper_fit: WallpaperFit,
-    /// How strongly the background gradient darkens the picture, in percent (0 to 100).
-    pub wallpaper_dim: u8,
-    /// Pictures, videos (experimental) or both as the background.
-    pub background_type: BackgroundType,
-    /// Pictures and videos already shown in this round of the shuffle bag.
+    /// Pictures already shown in this round of the shuffle bag.
     pub shown_backgrounds: Vec<String>,
     /// Shadow or outline drawn behind the Home widgets.
     pub widget_shadow: WidgetShadow,
@@ -667,33 +663,6 @@ impl WallpaperFit {
     }
     pub fn next(self) -> Self {
         Self::ALL[(Self::ALL.iter().position(|f| *f == self).unwrap_or(0) + 1) % Self::ALL.len()]
-    }
-}
-
-/// What fills the background: pictures, NAS videos (experimental) or both at random.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum BackgroundType {
-    #[default]
-    Pictures,
-    Videos,
-    Both,
-}
-
-impl BackgroundType {
-    pub const ALL: [Self; 3] = [Self::Pictures, Self::Videos, Self::Both];
-    pub fn label_key(self) -> &'static str {
-        match self {
-            Self::Pictures => "backgroundPictures",
-            Self::Videos => "backgroundVideos",
-            Self::Both => "backgroundBoth",
-        }
-    }
-    pub fn next(self) -> Self {
-        Self::ALL[(Self::ALL.iter().position(|f| *f == self).unwrap_or(0) + 1) % Self::ALL.len()]
-    }
-    pub fn videos(self) -> bool {
-        self != Self::Pictures
     }
 }
 
@@ -885,8 +854,6 @@ impl Default for Preferences {
             webdav: WebDavSettings::default(),
             nas_selection: vec![],
             wallpaper_fit: WallpaperFit::default(),
-            wallpaper_dim: 100,
-            background_type: BackgroundType::default(),
             shown_backgrounds: vec![],
             widget_shadow: WidgetShadow::default(),
             widget_shadow_strength: ShadowStrength::default(),

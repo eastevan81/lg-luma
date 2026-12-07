@@ -500,8 +500,6 @@ impl PaintPrograms {
 }
 
 pub struct Renderer {
-    /// Clear to transparent so a video on the TV's video plane shows through (experimental).
-    pub transparent: bool,
     /// While set, quads interpolate their two colours diagonally (DiagonalShape).
     diagonal: bool,
     /// Bakes resting glass interiors for the current backdrop (glass-bake.frag), or 0.
@@ -730,7 +728,6 @@ impl Renderer {
         }
         let white = texture(1, 1, &[255; 4]);
         Ok(Self {
-            transparent: false,
             program,
             glass_bake_program,
             glass_interior: None,
@@ -2401,11 +2398,7 @@ impl Renderer {
         unsafe {
             gl::Viewport(0, 0, width as i32, height as i32);
             scissor(damage);
-            if self.transparent {
-                gl::ClearColor(0., 0., 0., 0.);
-            } else {
-                gl::ClearColor(0.04, 0.04, 0.05, 1.);
-            }
+            gl::ClearColor(0.04, 0.04, 0.05, 1.);
             gl::Clear(gl::COLOR_BUFFER_BIT);
             gl::Viewport(vx, vy, vw, vh);
             if self.vao != 0 {

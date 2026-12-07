@@ -17,16 +17,17 @@ the stock Luma). Additions in this fork:
   pictures show full screen, changing every 10 s to 5 min (default 20 s) with Crossfade, Zoom and
   pan, Slide or Random, an optional corner clock and picture name. Any key ends it. While it runs,
   Luma asks the TV to hold back its own screen saver (Settings › Appearance).
-- Background colour: 14 gradient styles for the built-in background, which is also what shows
-  when a picture is missing.
-- Backgrounds: several uploads at once, 4K uploads, random picture at start or every 15 minutes
-  (shuffled: every picture once before any repeats), pictures from a NAS over WebDAV (TV, NAS or
-  both; folder browser; fill, fit or stretch), next picture, gradient dimming from 0 to 100 %,
-  storage use and load time. HDR PNG screenshots (PQ / BT.2020) are tone mapped; downscaling uses
-  Lanczos. Up to 20 NAS pictures are kept prepared on the TV, so the next one shows at once.
-  Fit shows black bars. NAS videos as backgrounds are experimental and off by default: the picture
-  stays until the video plays, a picture with the same name (clip.mp4, clip.jpg) is the start
-  frame, and a status line shows Starting, Playing or why it failed.
+- Backgrounds: one full-width row per option (Source, Select pictures, Refresh NAS, Picture fit,
+  Upload, Rotation, Next background picture, Gradient, Default colour), the info on glass, and a
+  gallery of every picture on the TV: uploads and the NAS pictures kept ready. Several uploads at
+  once, 4K uploads, random picture at start or every 15 minutes (shuffled: every picture once
+  before any repeats), pictures from a NAS over WebDAV (TV, NAS or both; folder browser; fill, fit
+  or stretch), storage use and load time. HDR PNG screenshots (PQ / BT.2020) are tone mapped;
+  downscaling uses Lanczos. Up to 20 NAS pictures are kept prepared on the TV, so the next one
+  shows at once. Fit shows black bars. Refresh NAS reads the folder again at once; a full scan
+  forgets chosen folders and kept pictures that are gone from the NAS.
+- Default colour: 14 gradient styles, chosen with left and right on a row of colour dots. It shows
+  when there is no picture yet or a picture is missing.
 - Home Assistant entity widgets with live state over the WebSocket API.
 - System › Phone setup for Home Assistant and NAS details, and System › Delete all data.
 - Updates come from this repository: Homebrew feed
@@ -214,7 +215,7 @@ No custom repository needs to be added manually.
 On your computer, replace `TV_IP`:
 
 ```sh
-scp -O dist/com.east.luma_3.17.0_arm.ipk root@TV_IP:/tmp/luma.ipk
+scp -O dist/com.east.luma_3.17.1_arm.ipk root@TV_IP:/tmp/luma.ipk
 ssh root@TV_IP
 ```
 
@@ -402,7 +403,7 @@ checksum-pinned SDL-webOS library; both downloads are cached under `.build/`.
 Output:
 
 ```text
-dist/com.east.luma_3.17.0_arm.ipk
+dist/com.east.luma_3.17.1_arm.ipk
 dist/sha256sums
 dist/repo.json
 dist/app-icon-large.png

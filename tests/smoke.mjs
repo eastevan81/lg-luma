@@ -88,7 +88,11 @@ try {
     return state;
   };
   const manageApps = 'settings,down,enter';
+  // The Backgrounds page opens on its first row, Source; each row is one step down.
   const backgroundsPage = 'settings,down,down,down,enter';
+  const backgroundRow = (steps) => `${backgroundsPage}${',down'.repeat(steps)}`;
+  // Below the nine rows: the first gallery tile.
+  const firstTile = backgroundRow(9);
   const widgetsPage = 'settings,down,down,down,down,enter';
   const systemPage = 'settings,down,down,down,down,down,right';
   const home = await scenario('home', 'home', ['--time', '2026-10-21T20:41:00+02:00']);
@@ -151,8 +155,8 @@ try {
     ],
     [
       'wallpaper-action-focus-gles',
-      `${backgroundsPage},enter`,
-      { left: 1072, top: 292, width: 350, height: 28 },
+      backgroundsPage,
+      { left: 704, top: 186, width: 300, height: 32 },
       { LUMA_GLES: '1' },
     ],
   ]) {
@@ -346,12 +350,13 @@ try {
   ]) {
     assert.ok(allApps.apps.includes(id));
   }
-  const settings = await scenario('settings', `${backgroundsPage},down,enter,enter`);
+  // Source cycles TV → NAS → mixed → TV; the background stays.
+  const settings = await scenario('settings', `${backgroundsPage},enter,enter,enter`);
   assert.equal(settings.preferences.background, 'midnight');
   const saved = await scenario('saved', 'home,hold,right,back');
   assert.equal(saved.preferences.background, 'midnight');
   assert.deepEqual(saved.preferences.favorites.slice(0, 2), ['youtube.leanback.v4', 'netflix']);
-  const upload = await scenario('wallpaper-upload', `${backgroundsPage},up,enter,await-upload`);
+  const upload = await scenario('wallpaper-upload', `${backgroundRow(4)},enter,await-upload`);
   assert.equal(upload.modal, true);
   assert.equal(upload.focus, 'CloseDialog');
   assert.ok(upload.ui_text.includes('Upload'));
@@ -365,7 +370,7 @@ try {
   );
   const uploadClosed = await scenario(
     'wallpaper-upload-closed',
-    `${backgroundsPage},up,enter,await-upload,back`,
+    `${backgroundRow(4)},enter,await-upload,back`,
   );
   assert.equal(uploadClosed.modal, false);
   assert.equal(uploadClosed.focus, 'UploadWallpaper');
@@ -379,17 +384,23 @@ try {
     .jpeg()
     .toFile(path.join(customDirectory, 'thumbnail.jpg'));
   await fs.writeFile(path.join(customDirectory, 'metadata.json'), JSON.stringify({ id: customId }));
-  const custom = await scenario('wallpaper-custom', `${backgroundsPage},right,enter,enter`);
+  const custom = await scenario('wallpaper-custom', `${firstTile},enter,enter`);
   assert.equal(custom.preferences.background, customId);
   assert.equal(custom.modal, false);
-  assert.deepEqual(custom.focus, { Background: 1 });
+  assert.deepEqual(custom.focus, { Background: 0 });
   const customRestored = await scenario('wallpaper-custom-restored', 'home,down');
   assert.equal(customRestored.preferences.background, customId);
-  const bundledRestored = await scenario(
-    'wallpaper-bundled-restored',
-    `${backgroundsPage},left,enter,enter`,
+  // The default colour is no gallery tile: go back to it through the preferences.
+  await fs.writeFile(
+    preferences,
+    JSON.stringify({
+      ...JSON.parse(await fs.readFile(preferences, 'utf8')),
+      background: 'midnight',
+    }),
   );
+  const bundledRestored = await scenario('wallpaper-bundled-restored', backgroundsPage);
   assert.equal(bundledRestored.preferences.background, 'midnight');
+  assert.equal(bundledRestored.focus, 'WallpaperSource');
   const clock = await scenario('clock', 'settings,click:900:200');
   assert.equal(clock.subpage, 'Clock');
   assert.equal(clock.focus, 'ClockFormat');
@@ -695,34 +706,25 @@ try {
   );
   await fs.writeFile(preferences, JSON.stringify({ show_weather: false }));
   // The gradient cycles On -> Subtle -> Off.
-  const gradientSubtle = await scenario(
-    'wallpaper-gradient-subtle',
-    `${backgroundsPage},up,right,enter`,
-  );
+  const gradientSubtle = await scenario('wallpaper-gradient-subtle', `${backgroundRow(7)},enter`);
   assert.equal(gradientSubtle.focus, 'WallpaperGradient');
   assert.equal(gradientSubtle.preferences.wallpaper_gradient, true);
   assert.equal(gradientSubtle.preferences.subtle_photo_gradient, true);
   assert.ok(gradientSubtle.ui_text.includes('Subtle'));
   const gradientDisabled = await scenario(
     'wallpaper-gradient-disabled',
-    `${backgroundsPage},up,right,enter`,
+    `${backgroundRow(7)},enter`,
   );
   assert.equal(gradientDisabled.focus, 'WallpaperGradient');
   assert.equal(gradientDisabled.preferences.wallpaper_gradient, false);
   assert.ok(gradientDisabled.ui_text.includes('Gradient'));
   const gradientRestored = await scenario('wallpaper-gradient-restored', 'home,down');
   assert.equal(gradientRestored.preferences.wallpaper_gradient, false);
-  const gradientEnabled = await scenario(
-    'wallpaper-gradient-enabled',
-    `${backgroundsPage},up,right,enter`,
-  );
+  const gradientEnabled = await scenario('wallpaper-gradient-enabled', `${backgroundRow(7)},enter`);
   assert.equal(gradientEnabled.preferences.wallpaper_gradient, true);
   assert.equal(gradientEnabled.preferences.subtle_photo_gradient, false);
   // Rotation: off → at start → at start and every 15 minutes.
-  const cycleEnabled = await scenario(
-    'wallpaper-cycle-enabled',
-    `${backgroundsPage},up,right,right,enter,enter`,
-  );
+  const cycleEnabled = await scenario('wallpaper-cycle-enabled', `${backgroundRow(5)},enter,enter`);
   assert.equal(cycleEnabled.subpage, null);
   assert.equal(cycleEnabled.focus, 'WallpaperCycle');
   assert.equal(cycleEnabled.preferences.wallpaper_random_start, true);
@@ -734,10 +736,7 @@ try {
     customId,
     'enabled rotation advances to the next wallpaper when Luma restarts',
   );
-  const cycleDisabled = await scenario(
-    'wallpaper-cycle-disabled',
-    `${backgroundsPage},up,right,right,enter`,
-  );
+  const cycleDisabled = await scenario('wallpaper-cycle-disabled', `${backgroundRow(5)},enter`);
   assert.equal(cycleDisabled.preferences.wallpaper_cycle, false);
   assert.ok(cycleDisabled.ui_text.includes('Rotation'));
   for (const column of [0, 1, 2, 3, 4]) {
