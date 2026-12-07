@@ -119,7 +119,7 @@ the ends the plain and shaded pictures are both drawn).
   `responseScreenSaverRequest` with `ack: false` only while the slideshow runs (true otherwise).
   Falls back to a root `luna-send -a` subscription if refused. Unverified on the TV.
 
-3.17.1 (built locally, unit tests pass; **not yet pushed, CI not run, not TV-tested**):
+3.17.1 (published to the feed, CI run 20 passed, **not TV-tested**):
 
 - Backgrounds page rebuilt as full-width rows like the other menus, top to bottom: Source,
   Select pictures (was NAS pictures; opens the folder browser), Refresh NAS, Picture fit, Upload,
