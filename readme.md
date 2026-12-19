@@ -215,7 +215,7 @@ No custom repository needs to be added manually.
 On your computer, replace `TV_IP`:
 
 ```sh
-scp -O dist/com.east.luma_3.17.1_arm.ipk root@TV_IP:/tmp/luma.ipk
+scp -O dist/com.east.luma_3.17.2_arm.ipk root@TV_IP:/tmp/luma.ipk
 ssh root@TV_IP
 ```
 
@@ -383,6 +383,16 @@ depends on your TV's firmware.
 This does not automatically change Home Auto Launch, the selected input, or power-on settings.
 Select HDMI or Live TV before turning the feature off.
 
+### Open Luma When the Input Has No Picture
+
+A full boot and a Quick Start+ wake return to the last input. When the device on that HDMI
+input is off, the TV shows no signal and then its screen saver. Turn on
+**Settings → System → Open Luma when the input has no picture** (needs Homebrew root): at each
+power-on Luma checks the input in front for up to 10 seconds and opens itself only if an HDMI
+input still shows no picture. An input with a picture is left alone; Home Chooser, ARC and CEC
+are not changed. The switch links `power-on.sh` into `/var/lib/webosbrew/init.d` as
+`72-luma-power-on`; turning it off removes the link and stops the check.
+
 ## Development
 
 ### Setup & Building
@@ -403,7 +413,7 @@ checksum-pinned SDL-webOS library; both downloads are cached under `.build/`.
 Output:
 
 ```text
-dist/com.east.luma_3.17.1_arm.ipk
+dist/com.east.luma_3.17.2_arm.ipk
 dist/sha256sums
 dist/repo.json
 dist/app-icon-large.png

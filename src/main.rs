@@ -459,6 +459,7 @@ fn effects(
             }
             Effect::Weather(command) => weather.send(command),
             Effect::TvInput(request) => platform.send(Request::TvInput(request)),
+            Effect::PowerOn(request) => platform.send(Request::PowerOn(request)),
         }
     }
     true
@@ -1368,9 +1369,13 @@ fn run() -> Result<(), String> {
             state.dirty = true;
         }
         state.tick();
-        if let Some(effect) = state.tv_input_due() {
+        let due: Vec<Effect> = [state.tv_input_due(), state.power_on_due()]
+            .into_iter()
+            .flatten()
+            .collect();
+        if !due.is_empty() {
             running &= effects(
-                vec![effect],
+                due,
                 &mut state,
                 &platform,
                 &preferences_path,
@@ -1850,6 +1855,19 @@ fn run() -> Result<(), String> {
                             );
                         }
                     }
+                }
+                Response::PowerOn { request, result } => {
+                    let pending = state.power_on_response(request, result);
+                    running &= effects(
+                        pending,
+                        &mut state,
+                        &platform,
+                        &preferences_path,
+                        &weather_service,
+                        &wallpaper_service,
+                        &webhook_service,
+                        &updates,
+                    );
                 }
                 Response::TvInput { request, result } => {
                     let pending = state.tv_input_response(request, result);

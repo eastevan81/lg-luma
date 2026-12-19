@@ -68,6 +68,8 @@ pub const SETTINGS_LIST_BOTTOM_PADDING: f32 = 48.;
 pub const TV_INPUT_ROW: usize = 18;
 /// App drawer row: the grid turns opaque before the motion ends (smooth_drawer_fade).
 pub const SMOOTH_DRAWER_FADE_SETTING: usize = 19;
+/// System row: open Luma at power-on when an HDMI input shows no picture (tv/power-on.sh).
+pub const POWER_ON_ROW: usize = 20;
 pub const APPS_COLUMNS: usize = 6;
 pub const DRAWER_PADDING: f32 = 24.;
 pub const DRAWER_NAME_TOP: f32 = 12.;
@@ -368,6 +370,8 @@ pub enum Effect {
     Weather(weather::Command),
     /// Read (`None`) or change Luma's TV input registration.
     TvInput(Option<bool>),
+    /// Read (`None`) or switch the power-on check (tv/power-on.sh).
+    PowerOn(Option<bool>),
     UpdateDownload(String),
 }
 
@@ -462,6 +466,8 @@ pub struct State {
     pub input_name: String,
     pub recents: crate::recents::Recents,
     pub tv_input: TvInput,
+    /// The power-on check's switch; the same read-once states as the TV input row.
+    pub power_on: TvInput,
 }
 
 impl State {
@@ -546,6 +552,7 @@ impl State {
             input_name: String::new(),
             recents: crate::recents::Recents::default(),
             tv_input: TvInput::Unknown,
+            power_on: TvInput::Unknown,
         }
     }
 
@@ -3001,6 +3008,43 @@ impl State {
         Some(Effect::TvInput(None))
     }
 
+    /// The first time the System section shows, read whether the power-on check is on.
+    pub fn power_on_due(&mut self) -> Option<Effect> {
+        if self.page != Page::Settings
+            || self.section != SYSTEM_SECTION
+            || self.power_on != TvInput::Unknown
+        {
+            return None;
+        }
+        self.power_on = TvInput::Busy;
+        self.dirty = true;
+        Some(Effect::PowerOn(None))
+    }
+
+    pub fn power_on_response(
+        &mut self,
+        request: Option<bool>,
+        result: Result<bool, String>,
+    ) -> Vec<Effect> {
+        self.dirty = true;
+        match result {
+            Ok(enabled) => {
+                self.power_on = TvInput::Known(enabled);
+                vec![]
+            }
+            Err(error) => {
+                eprintln!("Luma power-on check: {error}");
+                self.power_on = TvInput::Unavailable;
+                if request.is_none() {
+                    return vec![];
+                }
+                self.notify(self.preferences.language.t("powerOnError"));
+                self.power_on = TvInput::Busy;
+                vec![Effect::PowerOn(None)]
+            }
+        }
+    }
+
     pub fn tv_input_response(
         &mut self,
         request: Option<bool>,
@@ -4115,6 +4159,16 @@ impl State {
                         self.tv_input = TvInput::Busy;
                         self.dirty = true;
                         return vec![Effect::TvInput(Some(enable))];
+                    }
+                    POWER_ON_ROW => {
+                        let enable = match self.power_on {
+                            TvInput::Busy => return vec![],
+                            TvInput::Known(enabled) => !enabled,
+                            TvInput::Unknown | TvInput::Unavailable => true,
+                        };
+                        self.power_on = TvInput::Busy;
+                        self.dirty = true;
+                        return vec![Effect::PowerOn(Some(enable))];
                     }
                     9 => {
                         self.reset_icon_cache = true;

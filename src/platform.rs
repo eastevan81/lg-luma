@@ -243,6 +243,8 @@ pub enum Request {
     Uninstall(String),
     /// Read (`None`) or change Luma's TV input registration.
     TvInput(Option<bool>),
+    /// Read (`None`) or switch the power-on check.
+    PowerOn(Option<bool>),
     Recent {
         generation: u64,
         command: crate::recents::Command,
@@ -260,6 +262,10 @@ pub enum Response {
         result: Result<(), String>,
     },
     TvInput {
+        request: Option<bool>,
+        result: Result<bool, String>,
+    },
+    PowerOn {
         request: Option<bool>,
         result: Result<bool, String>,
     },
@@ -308,6 +314,7 @@ impl Platform {
         thread::spawn(move || {
             let mut desktop_inventory = demo_inventory();
             let mut desktop_tv_input = false;
+            let mut desktop_power_on = false;
             let mut storage = usb::Storage::default();
             let mut desktop_recents = if webos {
                 vec![]
@@ -454,6 +461,17 @@ impl Platform {
                             Ok(desktop_tv_input)
                         },
                     },
+                    Request::PowerOn(request) => Response::PowerOn {
+                        request,
+                        result: if webos {
+                            power_on(request)
+                        } else {
+                            if let Some(enable) = request {
+                                desktop_power_on = enable;
+                            }
+                            Ok(desktop_power_on)
+                        },
+                    },
                 };
                 if responses.send(response).is_err() {
                     break;
@@ -592,6 +610,34 @@ fn tv_input(request: Option<bool>) -> Result<bool, String> {
     inventory_payload(&envelope.and_then(checked_response)?, "registered")?
         .as_bool()
         .ok_or_else(|| "Invalid TV input status".into())
+}
+
+/// Reads or switches the power-on check: `tv/power-on.sh` links itself into Homebrew's init.d
+/// and runs its watcher in a transient unit, so it outlives the exec call.
+fn power_on(request: Option<bool>) -> Result<bool, String> {
+    let script = install_dir()?.join("power-on.sh");
+    let quote = |text: &str| format!("'{}'", text.replace('\'', "'\\''"));
+    let command = format!(
+        "/bin/sh {} {}",
+        quote(&script.to_string_lossy()),
+        match request {
+            None => "status",
+            Some(true) => "enable",
+            Some(false) => "disable",
+        }
+    );
+    let payload = json!({"command": command});
+    #[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
+    let envelope = crate::luna::call_with_timeout(
+        "luna://org.webosbrew.hbchannel.service/exec",
+        &payload,
+        std::time::Duration::from_secs(20),
+    );
+    #[cfg(not(all(feature = "webos", target_os = "linux", target_arch = "arm")))]
+    let envelope = raw_call("luna://org.webosbrew.hbchannel.service/exec", &payload);
+    inventory_payload(&envelope.and_then(checked_response)?, "enabled")?
+        .as_bool()
+        .ok_or_else(|| "Invalid power-on check status".into())
 }
 
 /// Protect launcher identities and vendor system namespaces, never titles.

@@ -1,4 +1,4 @@
-# Handoff: LumaEast 3.17.1 (branch `dev-3.15`)
+# Handoff: LumaEast 3.17.2 (branch `dev-3.15`)
 
 Personal fork of ecklf/lg-luma. App ID `com.east.luma`, title "LumaEast", installs beside the
 stock Luma. `main` holds the working stage 1 (3.14.0) and the Homebrew feed in `repo/`. This branch
@@ -139,11 +139,25 @@ the ends the plain and shaded pictures are both drawn).
   (`src/video.rs`, `Event::Video`, start frames, the transparent clear). Old preference keys are
   ignored; `nas-cache/posters` and `shuffle-videos.txt` are deleted at start.
 
+3.17.2 (**not TV-tested**):
+
+- New System switch "Open Luma when the input has no picture" (`POWER_ON_ROW` 20, `Effect::PowerOn`,
+  `platform::power_on`). It runs `tv/power-on.sh enable|disable|status` through Homebrew exec. The
+  script links itself as `/var/lib/webosbrew/init.d/72-luma-power-on` and runs a watcher
+  (systemd-run unit `luma-power-on`, log `/tmp/luma-power-on.log`). At boot and on each power-on
+  after off/Suspend it checks for 10 s: if an HDMI input is in front and EIM `getAllInputStatus`
+  reports `hdmiSignalExist: false`, it launches Luma. Home Chooser, ARC and CEC are untouched.
+- Found on the owner's TV: a cold boot returns to the last physical input (an HDMI input whose
+  device was off); Home Chooser deliberately launches nothing then. The stale upstream
+  `71-luma-wake` hook (it launched `com.denisefremov.luma`) was removed from the TV by hand.
+
 ## Still to do
 
-1. Test 3.17.1 on the TV: the new Backgrounds page, Refresh NAS after deleting a folder, choosing a
+1. Test 3.17.2 on the TV: update through Luma, switch on the power-on check, power off and on
+   with the AV receiver off and on (read `/tmp/luma-power-on.log` over SSH).
+2. Test 3.17.1 on the TV: the new Backgrounds page, Refresh NAS after deleting a folder, choosing a
    kept picture, the default colour dots; also the 3.17.0 slideshow and screen saver hold.
-2. Ask the owner before any further push, CI run or publish.
+3. Ask the owner before any further push, CI run or publish.
 
 ## Building without nix (what worked in a sandbox without static.rust-lang.org)
 

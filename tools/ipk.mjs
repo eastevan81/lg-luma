@@ -99,6 +99,7 @@ export function normalizeAndVerifyPackage(bytes, manifest) {
     manifest.icon,
     manifest.largeIcon,
     'autostart.sh',
+    'power-on.sh',
     'home.sh',
     'luma-helper',
     'splash.png',
@@ -173,6 +174,7 @@ export function normalizeAndVerifyPackage(bytes, manifest) {
     const executable =
       file.type === '5' ||
       file.name.endsWith('/autostart.sh') ||
+      file.name.endsWith('/power-on.sh') ||
       file.name.endsWith('/home.sh') ||
       file.name.endsWith('/luma-helper') ||
       file.name.endsWith(`/${manifest.main}`);

@@ -4502,6 +4502,18 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
                     },
                     false,
                 ),
+                (
+                    crate::state::POWER_ON_ROW,
+                    language.t("powerOnLuma"),
+                    "power",
+                    match state.power_on {
+                        TvInput::Known(true) => Some(language.t("stateOn")),
+                        TvInput::Known(false) => Some(language.t("stateOff")),
+                        TvInput::Unknown | TvInput::Busy => Some("…"),
+                        TvInput::Unavailable => None,
+                    },
+                    false,
+                ),
                 (5, language.t("quitApp"), "power", None, false),
                 (16, language.t("attributions"), "copyright", None, false),
                 (
@@ -4537,7 +4549,7 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
                             408.8
                                 + position as f32 * 84.
                                 + if position > 0 { 16. } else { 0. }
-                                + if position > 3 { 16. } else { 0. }
+                                + if position > 4 { 16. } else { 0. }
                                 - s,
                             1120.,
                             72.,

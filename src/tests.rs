@@ -1466,6 +1466,8 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::Setting(crate::state::TV_INPUT_ROW));
     state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::Setting(crate::state::POWER_ON_ROW));
+    state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::Setting(5));
     assert_eq!(state.activate(), vec![Effect::Quit]);
     state.back();
@@ -4151,6 +4153,42 @@ fn tv_input_row_reads_once_toggles_and_rereads_after_a_failed_change() {
     );
     assert_eq!(state.tv_input, TvInput::Unavailable);
     assert_eq!(state.activate(), vec![Effect::TvInput(Some(true))]);
+}
+
+#[test]
+fn power_on_row_reads_once_toggles_and_rereads_after_a_failed_change() {
+    use crate::state::{POWER_ON_ROW, TvInput};
+    let mut state = ready();
+    assert_eq!(state.power_on_due(), None);
+    state.open(2);
+    state.section = crate::state::SYSTEM_SECTION;
+    assert_eq!(state.power_on_due(), Some(Effect::PowerOn(None)));
+    assert_eq!(state.power_on_due(), None);
+    assert!(
+        controls(&state)
+            .iter()
+            .any(|c| c.target == Target::Setting(POWER_ON_ROW))
+    );
+    state.focus = Target::Setting(POWER_ON_ROW);
+    assert_eq!(state.activate(), vec![]);
+    assert!(state.power_on_response(None, Ok(false)).is_empty());
+    assert_eq!(state.activate(), vec![Effect::PowerOn(Some(true))]);
+    assert_eq!(state.power_on, TvInput::Busy);
+    assert!(state.power_on_response(Some(true), Ok(true)).is_empty());
+    assert_eq!(state.power_on, TvInput::Known(true));
+    assert_eq!(state.activate(), vec![Effect::PowerOn(Some(false))]);
+    assert_eq!(
+        state.power_on_response(Some(false), Err("denied".into())),
+        vec![Effect::PowerOn(None)]
+    );
+    assert!(state.notice.is_some());
+    assert!(
+        state
+            .power_on_response(None, Err("no root".into()))
+            .is_empty()
+    );
+    assert_eq!(state.power_on, TvInput::Unavailable);
+    assert_eq!(state.activate(), vec![Effect::PowerOn(Some(true))]);
 }
 
 #[test]
