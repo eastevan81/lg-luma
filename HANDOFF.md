@@ -139,7 +139,7 @@ the ends the plain and shaded pictures are both drawn).
   (`src/video.rs`, `Event::Video`, start frames, the transparent clear). Old preference keys are
   ignored; `nas-cache/posters` and `shuffle-videos.txt` are deleted at start.
 
-3.17.2 (**not TV-tested**):
+3.17.2 (published to the feed, CI run 23 passed, **not TV-tested**):
 
 - New System switch "Open Luma when the input has no picture" (`POWER_ON_ROW` 20, `Effect::PowerOn`,
   `platform::power_on`). It runs `tv/power-on.sh enable|disable|status` through Homebrew exec. The
