@@ -5792,6 +5792,14 @@ fn widget_grid(out: &mut Scene, state: &State, assets: &Assets, moving: Option<H
             || assets.path(format!("wallpapers/{}.jpg", state.preferences.background)),
             |item| item.image(),
         );
+    // With Theme art, the preview shows the theme picture Home shows.
+    let background = if state.preferences.wallpaper_source == crate::model::WallpaperSource::Theme
+        && !state.preferences.ui_style.theme_art().is_empty()
+    {
+        assets.background(state, "")
+    } else {
+        background
+    };
     let theme = out.is_theme();
     if state.preferences.wallpaper_source == crate::model::WallpaperSource::Colour {
         let mut plain = Scene::with_accent(state);
