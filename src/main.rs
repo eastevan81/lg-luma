@@ -1,4 +1,5 @@
 mod app_artwork;
+mod app_cache;
 // Used by the TV build's Home lifecycle; the host build compiles it for its tests.
 #[cfg(all(feature = "webos", target_os = "linux"))]
 #[cfg_attr(not(target_arch = "arm"), allow(dead_code))]
@@ -20,14 +21,13 @@ mod greetings;
 mod hdr;
 #[cfg(any(test, all(feature = "webos", target_os = "linux", target_arch = "arm")))]
 mod helper_lifecycle;
-mod home_assistant;
 mod i18n;
 #[path = "input-refresh.rs"]
 mod input_refresh;
 #[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
 mod luna;
-mod markets;
 mod model;
+mod phone_link;
 mod platform;
 mod preload;
 mod raster;
@@ -48,6 +48,7 @@ mod view;
 mod wallpaper_cycle;
 mod wallpapers;
 mod weather;
+mod web_settings;
 #[path = "weather-service.rs"]
 mod weather_service;
 mod webdav;
@@ -78,7 +79,6 @@ use time::OffsetDateTime;
 
 #[derive(Default)]
 struct Options {
-    market_test_server: Option<String>,
     webos_home: bool,
     /// SAM preload launches must stay in the background until an ordinary Home launch.
     preload: Option<String>,
@@ -177,7 +177,6 @@ impl Options {
                 }
                 "--diagnostics" => result.diagnostics = Some(value.into()),
                 "--weather-test-server" => result.weather_test_server = Some(value),
-                "--market-test-server" => result.market_test_server = Some(value),
                 "--test-update-version" => result.test_update_version = Some(value),
                 "--test-extra-apps" => {
                     result.test_extra_apps = value
@@ -693,6 +692,7 @@ fn greeting_tick(state: &mut State, now: OffsetDateTime) -> bool {
     if !state.preferences.greeting_style.headlines() {
         if state.greetings.current.is_some() {
             state.greetings = greetings::Engine::default();
+            state.greetings_edited = true;
             state.dirty = true;
         }
         return false;
@@ -710,6 +710,26 @@ fn greeting_tick(state: &mut State, now: OffsetDateTime) -> bool {
                 .map(|cache| (cache.reading, cache.updated_at))
         });
     let before = state.greetings.current.clone();
+    state.greetings.name = state.preferences.greeting_name.clone();
+    if state.greetings.own_lines.len() != state.phone.lines.len()
+        || state
+            .greetings
+            .own_lines
+            .iter()
+            .zip(&state.phone.lines)
+            .any(|((title, subtitle), line)| *title != line.title || *subtitle != line.subtitle)
+    {
+        state.greetings.own_lines = state
+            .phone
+            .lines
+            .iter()
+            .map(|line| (line.title.clone(), line.subtitle.clone()))
+            .collect();
+    }
+    if state.greetings_edited {
+        state.greetings_edited = false;
+        state.greetings.set_custom(state.phone.custom_greetings());
+    }
     let day =
         (now.unix_timestamp() + i64::from(now.offset().whole_seconds())).div_euclid(86_400) as i32;
     let save = state.greetings.sync(
@@ -724,6 +744,188 @@ fn greeting_tick(state: &mut State, now: OffsetDateTime) -> bool {
         state.dirty = true;
     }
     save
+}
+
+/// Keeps the phone link running while it is on, applies what the phone sends, removes notes
+/// past their time and gives the page fresh data.
+fn phone_link_tick(
+    state: &mut State,
+    service: &mut phone_link::Service,
+    path: &std::path::Path,
+    preferences_path: &std::path::Path,
+    published: &mut Option<serde_json::Value>,
+    expiry_check: &mut Instant,
+) {
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    if state.phone_new_link || (state.preferences.phone_link && state.phone.token.is_empty()) {
+        match phone_link::new_token() {
+            Ok(token) => {
+                let renewed = !state.phone.token.is_empty();
+                state.phone.token = token;
+                state.phone_changed = true;
+                if renewed && state.phone_new_link {
+                    state.notify(state.preferences.language.t("phoneLinkNewDone"));
+                }
+                if service.running() {
+                    service.start(&state.phone.token);
+                    state.phone_link = None;
+                }
+            }
+            Err(error) => eprintln!("Luma phone link: {error}"),
+        }
+        state.phone_new_link = false;
+    }
+    if state.home_assistant_toggle {
+        state.home_assistant_toggle = false;
+        if state.phone.home_assistant.is_empty() {
+            match phone_link::new_token() {
+                Ok(key) => state.phone.home_assistant = key,
+                Err(error) => eprintln!("Luma phone link: {error}"),
+            }
+        } else {
+            state.phone.home_assistant.clear();
+        }
+        state.phone_changed = true;
+        state.dirty = true;
+    }
+    service.set_home_assistant(&state.phone.home_assistant);
+    if state.preferences.phone_link && !state.phone.token.is_empty() {
+        if !service.running() || state.phone_link.is_none() {
+            service.stop();
+            *published = None;
+            service.start(&state.phone.token);
+        }
+    } else if service.running() {
+        service.stop();
+        state.phone_link = None;
+        state.dirty = true;
+    }
+    let mut save_preferences = false;
+    while let Ok(event) = service.receiver.try_recv() {
+        match event {
+            phone_link::Event::Started(result) => {
+                if let Err(error) = &result {
+                    eprintln!("Luma phone link: {error}");
+                }
+                state.phone_link = Some(result);
+                state.dirty = true;
+            }
+            phone_link::Event::Action(action) => {
+                let language = state.preferences.language;
+                let result = match action {
+                    phone_link::Action::AddNote {
+                        text,
+                        pinned,
+                        hours,
+                    } => state.phone.add_note(&text, pinned, hours, now).map(|()| {
+                        // The first note puts the Notes widget on Home where there is room.
+                        if !state.preferences.show_notes {
+                            if state.preferences.show_widget_anywhere(model::HomeWidget::Notes) {
+                                save_preferences = true;
+                            } else {
+                                state.notify(language.t("notesNoRoom"));
+                                return;
+                            }
+                        }
+                        state.notify(language.t("noteArrived"));
+                    }),
+                    phone_link::Action::Notify {
+                        text,
+                        pinned,
+                        hours,
+                        alert,
+                    } => state
+                        .phone
+                        .add_home_assistant_note(&text, pinned, hours, now)
+                        .map(|()| {
+                            if !state.preferences.show_notes
+                                && state.preferences.show_widget_anywhere(model::HomeWidget::Notes)
+                            {
+                                save_preferences = true;
+                            }
+                            if alert {
+                                state.alert = Some((text.trim().to_owned(), Instant::now()));
+                            } else {
+                                state.notify(language.t("noteArrived"));
+                            }
+                        }),
+                    phone_link::Action::DeleteNote { id } => {
+                        state.phone.notes.retain(|note| note.id != id);
+                        Ok(())
+                    }
+                    phone_link::Action::PinNote { id, pinned } => {
+                        if let Some(note) = state.phone.notes.iter_mut().find(|note| note.id == id)
+                        {
+                            note.pinned = pinned;
+                            note.expires = (!pinned).then_some(now + 24 * 3600);
+                        }
+                        Ok(())
+                    }
+                    phone_link::Action::AddLine { title, subtitle } => {
+                        state.phone.add_line(&title, &subtitle)
+                    }
+                    phone_link::Action::DeleteLine { index } => {
+                        if index < state.phone.lines.len() {
+                            state.phone.lines.remove(index);
+                        }
+                        Ok(())
+                    }
+                    phone_link::Action::SetGreetings { style, lines } => {
+                        state.greetings_edited = true;
+                        state.phone.set_greetings(&style, lines)
+                    }
+                    phone_link::Action::ResetGreetings { style } => {
+                        state.greetings_edited = true;
+                        state.phone.greetings.remove(&style);
+                        Ok(())
+                    }
+                    phone_link::Action::Setting { key, value } => {
+                        web_settings::apply(&mut state.preferences, &key, value).map(|()| {
+                            save_preferences = true;
+                        })
+                    }
+                };
+                match result {
+                    Ok(()) => state.phone_changed = true,
+                    Err(error) => eprintln!("Luma phone link: {error}"),
+                }
+                state.dirty = true;
+            }
+        }
+    }
+    if save_preferences {
+        if let Err(error) = storage::save(preferences_path, &state.preferences) {
+            eprintln!("{error}");
+        }
+    }
+    let second = expiry_check.elapsed() >= Duration::from_secs(1);
+    if second {
+        *expiry_check = Instant::now();
+        if state.phone.expire(now) {
+            state.phone_changed = true;
+            state.dirty = true;
+        }
+    }
+    let changed = state.phone_changed || save_preferences;
+    if state.phone_changed {
+        state.phone_changed = false;
+        state.phone.save(path);
+        state.dirty = true;
+    }
+    if service.running() && (second || changed || published.is_none()) {
+        let snapshot = serde_json::json!({
+            "notes": state.phone.shown(),
+            "lines": state.phone.lines,
+            "greetings": state.phone.greetings,
+            "name": state.preferences.greeting_name,
+            "settings": web_settings::listing(&state.preferences),
+            "girlfriend": state.preferences.greeting_style == greetings::GreetingStyle::Love,
+        });
+        if published.as_ref() != Some(&snapshot) {
+            service.publish(snapshot.clone());
+            *published = Some(snapshot);
+        }
+    }
 }
 
 /// Settings › System › Delete all data: everything this launcher stored next to its
@@ -927,7 +1129,11 @@ fn run() -> Result<(), String> {
         renderer::set_program_cache(directory.join("shader-cache"));
         preload::set_image_cache(directory.join("image-cache"));
     }
+    let fresh_install = !preferences_path.exists();
     let mut state = State::new(initial_preferences);
+    if options.script.is_empty() && options.screenshot.is_none() {
+        state.check_patch_notes(fresh_install);
+    }
     if let Some(version) = &options.test_update_version {
         eprintln!(
             "Luma update preview: simulated version {version}; public release check disabled"
@@ -946,6 +1152,11 @@ fn run() -> Result<(), String> {
     }
     let mut tile_editor_service = tile_editor::Service::new(!webos && !options.script.is_empty())?;
     let mut phone_setup_service = connections::Service::new(!webos && !options.script.is_empty())?;
+    let phone_path = phone_link::PhoneData::path(&preferences_path);
+    state.phone = phone_link::PhoneData::load(&phone_path);
+    let mut phone_link_service = phone_link::Service::new(!webos && !options.script.is_empty());
+    let mut phone_published = None;
+    let mut phone_expiry_check = Instant::now();
     let data_directory = preferences_path
         .parent()
         .unwrap_or(std::path::Path::new("."))
@@ -953,11 +1164,16 @@ fn run() -> Result<(), String> {
     let nas_cache = data_directory.join("nas-cache");
     let mut webdav_service = webdav::Service::new(nas_cache.clone())?;
     let mut last_preview_key = (None, false, Target::NasView, 0, false, false);
-    let mut ha_service = home_assistant::Service::new()?;
     state.nas_wallpapers = webdav::cached(&nas_cache);
     // Show the last picture right away after a restart, not the fallback while scanning.
-    if options.script.is_empty() {
+    if options.script.is_empty() && options.screenshot.is_none() {
         state.wallpapers = wallpapers::uploaded(&preferences_path);
+    }
+    // The last app list: Home shows the favourites at once, the TV's own list replaces it.
+    let app_cache_path = app_cache::path(&preferences_path);
+    let keep_app_cache = options.script.is_empty() && options.test_extra_apps == 0;
+    if keep_app_cache {
+        state.show_cached_apps(app_cache::load(&app_cache_path));
     }
     if state.preferences.webdav.configured() && options.script.is_empty() {
         webdav_service.send(webdav::Command::Check(state.preferences.webdav.clone()));
@@ -983,16 +1199,6 @@ fn run() -> Result<(), String> {
         webos && public_update_checks,
         update::reported_path(&preferences_path),
     );
-    if webos && options.market_test_server.is_some() {
-        return Err("Market test servers are only available in desktop builds".into());
-    }
-    let market_service = markets::Service::new(
-        options.market_test_server.as_deref(),
-        options.script.is_empty()
-            && options.time.is_none()
-            && options.frames.is_none()
-            && options.screenshot.is_none(),
-    )?;
     let platform = Platform::new(webos);
     let webhook_service = webhook::Service::new();
     let update_service = update::Service::new(public_update_checks);
@@ -1544,18 +1750,16 @@ fn run() -> Result<(), String> {
                 &updates,
             );
         }
-        // Phone setup (Home Assistant and NAS details).
+        // Phone setup (NAS details).
         phone_setup_service.set_active(
             running && focused && visible && matches!(state.overlay, Some(Overlay::PhoneSetup)),
             connections::Connections {
-                home_assistant: state.preferences.home_assistant.clone(),
                 webdav: state.preferences.webdav.clone(),
             },
         );
         while let Ok(event) = phone_setup_service.receiver.try_recv() {
             match event {
                 connections::Event::Saved(saved) => {
-                    state.preferences.home_assistant = saved.home_assistant;
                     if saved.webdav.url != state.preferences.webdav.url {
                         // Chosen folders belong to the old address.
                         state.preferences.nas_selection.clear();
@@ -1590,26 +1794,15 @@ fn run() -> Result<(), String> {
                 _ => {}
             }
         }
-        // Home Assistant: connected while Home or the entity picker is on screen.
-        let picker_open = matches!(state.subpage, Some(state::Subpage::HaEntity(_)));
-        let watched: Vec<String> = state
-            .preferences
-            .ha_widgets
-            .iter()
-            .filter(|config| config.enabled && !config.entity_id.is_empty())
-            .map(|config| config.entity_id.clone())
-            .collect();
-        ha_service.sync(
-            (visible
-                && !scripted_input
-                && state.preferences.home_assistant.configured()
-                && (picker_open || !watched.is_empty()))
-            .then(|| (state.preferences.home_assistant.clone(), watched)),
+        // The saved phone link: notes, own lines and settings from the phone.
+        phone_link_tick(
+            &mut state,
+            &mut phone_link_service,
+            &phone_path,
+            &preferences_path,
+            &mut phone_published,
+            &mut phone_expiry_check,
         );
-        while let Ok(event) = ha_service.receiver.try_recv() {
-            state.ha.accept(event);
-            state.dirty = true;
-        }
         // NAS pictures.
         while let Ok(event) = webdav_service.receiver.try_recv() {
             match event {
@@ -1688,7 +1881,7 @@ fn run() -> Result<(), String> {
                     settings: state.preferences.webdav.clone(),
                     selection: state.preferences.nas_selection.clone(),
                     exclude: String::new(),
-                    fit: state.preferences.wallpaper_fit,
+                    fit: state.picture_fit(),
                     pool: usize::from(state.preferences.nas_pool),
                     prefer: None,
                 }),
@@ -1696,7 +1889,7 @@ fn run() -> Result<(), String> {
                     settings: state.preferences.webdav.clone(),
                     selection: state.preferences.nas_selection.clone(),
                     exclude: String::new(),
-                    fit: state.preferences.wallpaper_fit,
+                    fit: state.picture_fit(),
                     pool: usize::from(state.preferences.nas_pool).max(1),
                     prefer: Some(id),
                 }),
@@ -1713,7 +1906,6 @@ fn run() -> Result<(), String> {
                     }
                 }
                 state::Effect::ConnectionsChanged => {
-                    ha_service.refresh();
                     if state.preferences.webdav.configured() {
                         webdav_service
                             .send(webdav::Command::Check(state.preferences.webdav.clone()));
@@ -1725,12 +1917,15 @@ fn run() -> Result<(), String> {
                     let language = state.preferences.language;
                     state.preferences = model::Preferences::default();
                     state.greetings = greetings::Engine::default();
+                    state.phone = Default::default();
+                    state.greetings_edited = true;
+                    phone_link_service.stop();
+                    state.phone_link = None;
                     state.nas_wallpapers.clear();
                     state.nas_catalog = None;
                     state.nas_error = None;
                     state.nas_previews.clear();
                     state.wallpaper_load = None;
-                    state.ha = home_assistant::HaState::default();
                     state.previous_background = None;
                     state.dirty = true;
                     state.notify(language.t("allDataDeleted"));
@@ -1770,6 +1965,9 @@ fn run() -> Result<(), String> {
                         state.preferences.language,
                     );
                     state.set_inventory(inventory, warning);
+                    if keep_app_cache {
+                        app_cache::save(&app_cache_path, &state.inventory.apps);
+                    }
                     if !startup_inventory_reported {
                         // The first inventory names the dock's apps: decode their surfaces
                         // on the startup workers instead of one by one in the first frame.
@@ -1961,13 +2159,6 @@ fn run() -> Result<(), String> {
         {
             eprintln!("{error}");
         }
-        state.dirty |= state.markets.tick(
-            &market_service,
-            &state.preferences,
-            state.page,
-            visible,
-            OffsetDateTime::now_utc().unix_timestamp(),
-        );
         if public_update_checks && std::time::Instant::now() >= next_update_check {
             next_update_check = std::time::Instant::now() + UPDATE_RECHECK;
             if state.update_status != update::Status::Checking && !state.update_busy() {
@@ -2610,13 +2801,6 @@ fn run() -> Result<(), String> {
             &mut extra_weather_services,
             visible,
         );
-        state.dirty |= state.markets.tick(
-            &market_service,
-            &state.preferences,
-            state.page,
-            visible,
-            OffsetDateTime::now_utc().unix_timestamp(),
-        );
         // SDL-webOS disables text input when its own panel is dismissed, even
         // if it did not forward a Back/Return key to the application.
         if text_active
@@ -2655,6 +2839,7 @@ fn run() -> Result<(), String> {
             scene = compose(&mut state, &assets, now);
             let compose_ms = compose_started.elapsed().as_secs_f64() * 1000.;
             let (width, height) = window.drawable_size();
+            renderer.set_color_emoji(state.preferences.color_emoji);
             if width > 0 && height > 0 {
                 if final_frame && let Some(path) = &options.screenshot {
                     captured = Some(renderer.capture(
@@ -3071,7 +3256,7 @@ fn hit(
 /// Every Settings subpage with the section it opens from, for idle preparation.
 fn idle_subpages(state: &state::State) -> Vec<(usize, state::Subpage)> {
     use state::Subpage::*;
-    use state::{INPUTS_SECTION, SYSTEM_SECTION, WIDGETS_SECTION};
+    use state::{INPUTS_SECTION, WIDGETS_SECTION};
     let mut list: Vec<(usize, state::Subpage)> = [
         Clock,
         ClockFormat,
@@ -3085,7 +3270,10 @@ fn idle_subpages(state: &state::State) -> Vec<(usize, state::Subpage)> {
     .into_iter()
     .map(|subpage| (0, subpage))
     .collect();
-    list.push((SYSTEM_SECTION, TextRendering));
+    list.push((state::APPEARANCE_SECTION, TextRendering));
+    for group in state::Group::SYSTEM.into_iter().chain(state::Group::APPEARANCE) {
+        list.push((group.section(), Group(group)));
+    }
     list.extend(
         [
             Greeting,
@@ -3098,14 +3286,6 @@ fn idle_subpages(state: &state::State) -> Vec<(usize, state::Subpage)> {
         ]
         .map(|subpage| (WIDGETS_SECTION, subpage)),
     );
-    for widget in state.preferences.widgets() {
-        if matches!(
-            widget.kind(),
-            model::HomeWidget::Crypto | model::HomeWidget::Stocks
-        ) {
-            list.push((WIDGETS_SECTION, Market(widget)));
-        }
-    }
     for input in &state.inventory.inputs {
         list.push((INPUTS_SECTION, Input(input.id.clone())));
         list.push((INPUTS_SECTION, InputIcons(input.id.clone())));

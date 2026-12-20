@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Luma</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="link.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <div class="brand"><img src="luma-mark.svg" alt="" /><span>luma</span></div>
+      </header>
+      <nav class="tabs" role="tablist">
+        <button type="button" role="tab" data-tab="notes" aria-selected="true">Notes</button>
+        <button type="button" role="tab" data-tab="lines" aria-selected="false">Greetings</button>
+        <button type="button" role="tab" data-tab="settings" aria-selected="false">Settings</button>
+      </nav>
+      <p id="status" class="status" role="status"></p>
+
+      <section id="notes" class="tab">
+        <h1>Note for the TV</h1>
+        <form id="note_form">
+          <label class="field"
+            ><span>Text</span
+            ><textarea id="note_text" rows="3" maxlength="280" placeholder="Dinner is in the oven ❤"></textarea
+          ></label>
+          <label class="switch"><input id="note_pinned" type="checkbox" /><span>Keep on screen until deleted</span></label>
+          <label class="field" id="hours_field"
+            ><span>Show for</span
+            ><select id="note_hours">
+              <option value="1">1 hour</option>
+              <option value="3">3 hours</option>
+              <option value="12">12 hours</option>
+              <option value="24" selected>1 day</option>
+              <option value="72">3 days</option>
+              <option value="168">1 week</option>
+            </select></label
+          >
+          <div class="actions"><button type="submit" class="wide">Send to the TV</button></div>
+        </form>
+        <h2>On the TV</h2>
+        <ul id="note_list" class="list"></ul>
+      </section>
+
+      <section id="lines" class="tab" hidden>
+        <h1>Greetings</h1>
+        <p class="intro">
+          Edit, hide or add the lines each style shows. <b>{name}</b> becomes the name from the
+          TV. Mark words <b>**bold**</b> or <b>*accent*</b>.
+        </p>
+        <label class="field"
+          ><span>Style</span
+          ><select id="greeting_style">
+            <option value="nice">Nice</option>
+            <option value="rude">Rude</option>
+            <option value="naughty">Naughty</option>
+            <option value="love">Girlfriend</option>
+          </select></label
+        >
+        <div class="preview" id="greeting_preview" aria-live="polite">
+          <div class="preview-title"></div>
+          <div class="preview-subtitle"></div>
+        </div>
+        <div class="toolbar" id="greeting_tools">
+          <button type="button" class="secondary" data-insert="{name}">Insert name</button>
+          <button type="button" class="secondary" data-wrap="**"><b>B</b> Bold</button>
+          <button type="button" class="secondary" data-wrap="*"><span class="accent">A</span> Accent</button>
+        </div>
+        <label class="field"
+          ><span>Weather</span
+          ><select id="greeting_category"></select
+        ></label>
+        <ul id="greeting_list" class="list editor"></ul>
+        <div class="actions sticky">
+          <button type="button" class="secondary" id="greeting_add">Add line</button>
+          <button type="button" id="greeting_save">Save to the TV</button>
+        </div>
+        <div class="actions">
+          <button type="button" class="danger" id="greeting_reset">Reset to original</button>
+        </div>
+
+        <h2>Quick own lines</h2>
+        <p class="hint">Mixed into girlfriend mode in any weather.</p>
+        <form id="line_form">
+          <label class="field"
+            ><span>First line</span
+            ><input id="line_title" type="text" maxlength="90" placeholder="Good morning, {name}"
+          /></label>
+          <label class="field"
+            ><span>Second line (optional)</span
+            ><input id="line_subtitle" type="text" maxlength="90" placeholder="I'm proud of you."
+          /></label>
+          <div class="actions"><button type="submit" class="wide">Add line</button></div>
+        </form>
+        <ul id="line_list" class="list"></ul>
+      </section>
+
+      <section id="settings" class="tab" hidden>
+        <h1>Settings</h1>
+        <p class="intro">Changes show on the TV at once.</p>
+        <div id="setting_list"></div>
+      </section>
+    </main>
+  </body>
+</html>

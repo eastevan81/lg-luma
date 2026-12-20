@@ -32,8 +32,6 @@ mod app_sorting_tests;
 #[path = "app-drawer-tests.rs"]
 mod app_drawer_tests;
 
-#[path = "markets-ui-tests.rs"]
-mod markets_ui_tests;
 #[path = "weather-style-tests.rs"]
 mod weather_style_tests;
 
@@ -976,6 +974,44 @@ fn connected_inputs_are_the_first_drawer_tiles() {
 }
 
 #[test]
+fn greeting_and_forecast_sizes_change_and_join_into_one_card() {
+    use crate::model::HomeWidget;
+    let mut state = ready();
+    state.preferences.show_greeting = true;
+    state.preferences.show_forecast = true;
+    state.preferences.show_weather = false;
+    state.preferences.greeting_position = crate::model::WidgetPosition { column: 0, row: 0 };
+    state.preferences.forecast_position = crate::model::WidgetPosition { column: 0, row: 1 };
+    // Widget configure opens the forecast's own page; width steps to the next size that fits.
+    assert!(state.preferences.step_widget_size(HomeWidget::Forecast, true));
+    assert_eq!(state.preferences.forecast_width, 5);
+    assert_eq!(state.preferences.widget_span(HomeWidget::Forecast), (5, 1));
+    // The forecast sits right below: no taller greeting fits, so its height stays.
+    assert!(!state.preferences.step_widget_size(HomeWidget::Greeting, false));
+    assert_eq!(state.preferences.widget_span(HomeWidget::Greeting), (4, 1));
+    // Narrower is fine.
+    assert!(state.preferences.step_widget_size(HomeWidget::Greeting, true));
+    assert_eq!(state.preferences.widget_span(HomeWidget::Greeting), (5, 1));
+    // Widgets close together share one card: partial glass joins their pieces, with rounded
+    // inner corners. With Connect widget tiles off each keeps its own card.
+    state.preferences.show_forecast = false;
+    state.preferences.show_notes = true;
+    state.preferences.notes_position = crate::model::WidgetPosition { column: 0, row: 1 };
+    state.phone.add_note("Dinner is in the oven", false, 24, 50).unwrap();
+    state.preferences.widget_shadow = crate::model::WidgetShadow::Card;
+    let parts = |state: &State| {
+        scene(state)
+            .draw
+            .iter()
+            .filter(|draw| matches!(draw, crate::renderer::Draw::GlassPart(..)))
+            .count()
+    };
+    assert!(parts(&state) >= 2, "{}", parts(&state));
+    state.preferences.connect_widgets = false;
+    assert_eq!(parts(&state), 0);
+}
+
+#[test]
 fn greeting_configuration_offers_date_and_name_options() {
     let mut state = ready();
     state.open(2);
@@ -990,14 +1026,20 @@ fn greeting_configuration_offers_date_and_name_options() {
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::DateFormat);
     assert!(!state.text_input_active());
-    // Style, date, date format, name, clear name.
+    // Width, height, style, show weather, date, date format, name, clear name.
     assert_eq!(
         controls(&state)
             .iter()
             .filter(|control| control.scrollable)
             .count(),
-        5
+        8
     );
+    state.direction(Direction::Up, &controls(&state));
+    state.direction(Direction::Up, &controls(&state));
+    assert_eq!(state.focus, Target::GreetingWeather);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(state.preferences.greeting_weather);
+    state.focus = Target::DateFormat;
     assert!(state.back().is_empty());
     assert!(state.subpage.is_none());
     assert_eq!(state.focus, Target::WidgetCell(0));
@@ -1450,8 +1492,12 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
     state.direction(Direction::Right, &controls(&state));
     assert_eq!(state.focus, Target::CheckUpdates);
     state.direction(Direction::Down, &controls(&state));
-    assert_eq!(state.focus, Target::Setting(7));
+    assert_eq!(state.focus, Target::Group(crate::state::Group::TvIntegration));
     state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::Group(crate::state::Group::Phone));
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::Group(crate::state::Group::Maintenance));
+    state.direction(Direction::Right, &controls(&state));
     assert_eq!(state.focus, Target::Setting(3));
     assert_eq!(state.activate(), vec![Effect::Reload]);
     state.direction(Direction::Down, &controls(&state));
@@ -1463,10 +1509,11 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
         serde_json::to_value(&state.preferences).unwrap(),
         preferences
     );
+    state.direction(Direction::Left, &controls(&state));
+    assert_eq!(state.focus, Target::Group(crate::state::Group::Maintenance));
+    assert_eq!(state.subpage, None);
     state.direction(Direction::Down, &controls(&state));
-    assert_eq!(state.focus, Target::Setting(crate::state::TV_INPUT_ROW));
-    state.direction(Direction::Down, &controls(&state));
-    assert_eq!(state.focus, Target::Setting(crate::state::POWER_ON_ROW));
+    assert_eq!(state.focus, Target::Group(crate::state::Group::About));
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::Setting(5));
     assert_eq!(state.activate(), vec![Effect::Quit]);
@@ -1483,10 +1530,11 @@ fn system_category_owns_refresh_and_quit_and_restores_sidebar_focus() {
 }
 
 #[test]
-fn system_maintenance_actions_share_an_icon_and_group_below_text_rendering() {
+fn system_maintenance_actions_share_an_icon_and_sit_on_their_own_page() {
     let mut state = ready();
     state.open(2);
     state.section = crate::state::SYSTEM_SECTION;
+    state.subpage = Some(crate::state::Subpage::Group(crate::state::Group::Maintenance));
     state.panel_started = None;
     let system = scene(&state);
     let rect = |index| {
@@ -1497,13 +1545,9 @@ fn system_maintenance_actions_share_an_icon_and_group_below_text_rendering() {
             .unwrap()
             .rect
     };
-    let text = rect(7);
     let refresh = rect(3);
     let reset = rect(9);
-    let quit = rect(5);
     let gap = |above: crate::state::Rect, below: crate::state::Rect| below.y - above.y - above.h;
-    assert!(gap(text, refresh) > gap(refresh, reset));
-    assert!(gap(reset, quit) > gap(refresh, reset));
     assert!((gap(refresh, reset) - 12.).abs() < 0.01);
     for action in [refresh, reset] {
         assert!(system.draw.iter().any(|draw| matches!(draw,
@@ -1515,8 +1559,6 @@ fn system_maintenance_actions_share_an_icon_and_group_below_text_rendering() {
     state.focus = Target::Setting(9);
     state.direction(Direction::Up, &system.controls);
     assert_eq!(state.focus, Target::Setting(3));
-    state.direction(Direction::Up, &system.controls);
-    assert_eq!(state.focus, Target::Setting(7));
 }
 
 #[test]
@@ -1537,11 +1579,15 @@ fn text_rendering_preferences_default_to_msaa_and_recover_invalid_values() {
 }
 
 #[test]
-fn text_rendering_choices_persist_and_back_restores_the_system_row() {
-    use crate::{state::Subpage, text_rendering::TextRendering};
+fn text_rendering_choices_persist_and_back_restores_the_display_row() {
+    use crate::{
+        state::{Group, Subpage},
+        text_rendering::TextRendering,
+    };
     let mut state = ready();
     state.open(2);
-    state.section = crate::state::SYSTEM_SECTION;
+    state.section = crate::state::APPEARANCE_SECTION;
+    state.subpage = Some(Subpage::Group(Group::Display));
     state.focus = Target::Setting(7);
     state.direction(Direction::Right, &controls(&state));
     assert_eq!(state.subpage, Some(Subpage::TextRendering));
@@ -1555,12 +1601,13 @@ fn text_rendering_choices_persist_and_back_restores_the_system_row() {
     assert_eq!(state.activate(), vec![Effect::Save]);
     assert_eq!(state.preferences.text_rendering, TextRendering::Analytic);
     assert_eq!(state.focus, Target::Setting(7));
-    assert!(state.subpage.is_none());
+    assert_eq!(state.subpage, Some(Subpage::Group(Group::Display)));
     let saved = serde_json::to_value(&state.preferences).unwrap();
     assert_eq!(saved["text_rendering"], "analytic");
     let mut restored = State::new(serde_json::from_value(saved).unwrap());
     restored.open(2);
-    restored.section = crate::state::SYSTEM_SECTION;
+    restored.section = crate::state::APPEARANCE_SECTION;
+    restored.subpage = Some(Subpage::Group(Group::Display));
     restored.focus = Target::Setting(7);
     restored.activate();
     assert_eq!(restored.focus, Target::Choice(1));
@@ -1611,7 +1658,7 @@ fn background_sidebar_right_focuses_source_and_left_returns() {
     assert!(!state.preferences.wallpaper_cycle);
     assert!(state.overlay.is_none());
     state.direction(Direction::Down, &controls(&state));
-    assert_eq!(state.focus, Target::NasBrowse);
+    assert_eq!(state.focus, Target::WallpaperFit);
     state.direction(Direction::Left, &controls(&state));
     assert_eq!(state.focus, Target::Sidebar(1));
     state.direction(Direction::Right, &controls(&state));
@@ -2117,6 +2164,7 @@ fn weather_units_save_without_replacing_celsius_cache_and_removal_keeps_city() {
     };
     state.preferences.weather_location = Some(place.clone());
     state.weather.cache = Some(crate::weather::Cache {
+        days: Vec::new(),
         key: place.key(),
         updated_at: 1000,
         reading: crate::weather::Reading {
@@ -3310,15 +3358,12 @@ fn language_list_scrolls_under_fixed_ui_without_clipping_or_fades() {
             .unwrap();
         assert!(fixed > last_language);
     }
-    let nav = rendered
-        .controls
-        .iter()
-        .find(|control| control.target == Target::SettingsMenu)
-        .unwrap();
-    let (x, y) = nav.rect.center();
-    assert_eq!(
-        state.hit_test(&rendered.controls, x, y),
-        Some(Target::SettingsMenu)
+    // Inside Settings the header clock (the way in) is hidden and cannot be hit.
+    assert!(
+        !rendered
+            .controls
+            .iter()
+            .any(|control| control.target == Target::SettingsMenu)
     );
 }
 
@@ -3678,9 +3723,7 @@ fn update_card_shows_both_versions_and_explicitly_starts_installation() {
             Some(Target::InstallUpdate)
         );
         state.direction(Direction::Down, &rendered.controls);
-        assert_eq!(state.focus, Target::Setting(7)); // Text rendering precedes maintenance actions.
-        state.direction(Direction::Down, &rendered.controls);
-        assert_eq!(state.focus, Target::Setting(3)); // Refresh apps & inputs.
+        assert_eq!(state.focus, Target::Group(crate::state::Group::TvIntegration));
         state.focus = Target::InstallUpdate;
         state.direction(Direction::Left, &rendered.controls);
         assert_eq!(state.focus, Target::Sidebar(crate::state::SYSTEM_SECTION));
@@ -4128,6 +4171,7 @@ fn tv_input_row_reads_once_toggles_and_rereads_after_a_failed_change() {
     state.section = crate::state::SYSTEM_SECTION;
     assert_eq!(state.tv_input_due(), Some(Effect::TvInput(None)));
     assert_eq!(state.tv_input_due(), None);
+    state.subpage = Some(crate::state::Subpage::Group(crate::state::Group::TvIntegration));
     assert!(
         controls(&state)
             .iter()
@@ -4164,6 +4208,7 @@ fn power_on_row_reads_once_toggles_and_rereads_after_a_failed_change() {
     state.section = crate::state::SYSTEM_SECTION;
     assert_eq!(state.power_on_due(), Some(Effect::PowerOn(None)));
     assert_eq!(state.power_on_due(), None);
+    state.subpage = Some(crate::state::Subpage::Group(crate::state::Group::TvIntegration));
     assert!(
         controls(&state)
             .iter()
@@ -4319,6 +4364,7 @@ fn appearance_swatches_save_and_apply_to_focus() {
     let mut state = ready();
     state.open(2);
     state.section = APPEARANCE_SECTION;
+    state.subpage = Some(crate::state::Subpage::Group(crate::state::Group::Accent));
     state.focus = Target::Accent(0);
     state.direction(Direction::Right, &controls(&state));
     assert_eq!(state.focus, Target::Accent(1));
@@ -4355,8 +4401,8 @@ fn nas_browser_opens_folders_ticks_pictures_and_goes_back_up() {
     state
         .nas_previews
         .insert("Sunset.png".into(), "previews/sunset.jpg".into());
-    // Backgrounds: Source › down › Select pictures.
-    state.focus = Target::WallpaperSource;
+    // Backgrounds: Default colour › down › Select pictures.
+    state.focus = Target::BackgroundColour;
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::NasBrowse);
     assert!(
@@ -4455,16 +4501,32 @@ fn backgrounds_rows_colour_and_fit() {
     }
     // No gallery yet: Down stays on the last row.
     state.direction(Direction::Down, &controls(&state));
-    assert_eq!(state.focus, Target::BackgroundColour);
-    // Left and right move along the colours without wrapping; left at the first goes back.
+    assert_eq!(state.focus, Target::UploadWallpaper);
+    state.focus = Target::BackgroundColour;
+    // OK opens the colour page: moving previews, Back restores, OK keeps.
     assert_eq!(state.colour_index(), 0);
-    assert_eq!(
-        state.direction(Direction::Right, &controls(&state)),
-        vec![Effect::Save]
-    );
+    assert!(state.activate().is_empty());
+    assert_eq!(state.subpage, Some(crate::state::Subpage::Colour("midnight".into())));
+    assert_eq!(state.focus, Target::Colour(0));
+    state.direction(Direction::Right, &controls(&state));
+    assert_eq!(state.focus, Target::Colour(1));
     assert_eq!(state.preferences.gradient_style, "ocean");
-    state.direction(Direction::Left, &controls(&state));
+    state.back();
     assert_eq!(state.preferences.gradient_style, "midnight");
+    assert_eq!(state.focus, Target::BackgroundColour);
+    assert_eq!(state.subpage, None);
+    state.activate();
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::Colour(crate::state::COLOUR_COLUMNS));
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(
+        state.preferences.gradient_style,
+        crate::model::GRADIENT_STYLES[crate::state::COLOUR_COLUMNS].0
+    );
+    assert_eq!(state.focus, Target::BackgroundColour);
+    state.activate();
+    state.direction(Direction::Left, &controls(&state));
+    assert_eq!(state.subpage, None);
     state.direction(Direction::Left, &controls(&state));
     assert_eq!(state.focus, Target::Sidebar(1));
     // The fallback background follows the colour.
@@ -4536,7 +4598,7 @@ fn refresh_nas_forgets_missing_folders_and_kept_pictures_fill_the_gallery() {
         state.gallery_targets(),
         vec![Target::Cached(0), Target::Cached(1)]
     );
-    state.focus = Target::BackgroundColour;
+    state.focus = Target::UploadWallpaper;
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::Cached(0));
     state.direction(Direction::Right, &controls(&state));
@@ -4556,7 +4618,7 @@ fn refresh_nas_forgets_missing_folders_and_kept_pictures_fill_the_gallery() {
     )]);
     assert_eq!(state.focus, Target::Cached(0));
     state.direction(Direction::Up, &controls(&state));
-    assert_eq!(state.focus, Target::BackgroundColour);
+    assert_eq!(state.focus, Target::UploadWallpaper);
 }
 
 #[test]
@@ -4625,4 +4687,242 @@ fn the_chosen_gradient_style_is_the_built_in_background_and_the_fallback() {
     preferences.sanitize();
     assert_eq!(preferences.gradient_style, "midnight");
     assert_eq!(preferences.slideshow_interval, 20);
+}
+
+#[test]
+fn forecast_widget_shows_five_days_with_wind_in_metres_per_second() {
+    use crate::model::HomeWidget;
+    let mut state = ready();
+    let place = crate::weather::Location {
+        name: "Vienna".into(),
+        region: "Vienna".into(),
+        country: "Austria".into(),
+        latitude: 48.2085,
+        longitude: 16.3721,
+    };
+    state.preferences.weather_location = Some(place.clone());
+    state.preferences.show_forecast = true;
+    assert!(state.preferences.can_place_widget(
+        HomeWidget::Forecast,
+        HomeWidget::Forecast.default_position()
+    ));
+    let day = |code, max, min, wind| crate::weather::Day { code, max, min, wind };
+    state.weather.cache = Some(crate::weather::Cache {
+        days: vec![
+            day(0, 21.4, 11.0, 18.0),
+            day(3, 18.0, 9.0, 7.2),
+            day(61, 15.0, 8.0, 36.0),
+            day(71, 2.0, -3.0, 3.6),
+            day(45, 6.0, 1.0, 0.),
+        ],
+        key: place.key(),
+        updated_at: crate::state::unix_now() as i64,
+        reading: crate::weather::Reading {
+            temperature: 14.2,
+            code: 2,
+            is_day: true,
+            wind_speed: 0.,
+            temperature_3h_ago: None,
+        },
+    });
+    let texts: Vec<String> = scene(&state)
+        .draw
+        .iter()
+        .filter_map(|draw| match draw {
+            crate::renderer::Draw::Text(text, ..) => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    let language = state.preferences.language;
+    assert!(texts.iter().any(|text| text == language.t("today")));
+    for wind in ["5 m/s", "2 m/s", "10 m/s", "1 m/s", "0 m/s"] {
+        assert!(texts.iter().any(|text| text == wind), "{wind} in {texts:?}");
+    }
+    assert!(texts.iter().any(|text| text.starts_with("21")));
+    assert!(texts.iter().any(|text| text.starts_with("-3")));
+}
+
+#[test]
+fn style_page_previews_restores_with_back_and_keeps_with_ok() {
+    use crate::model::UiStyle;
+    use crate::state::{APPEARANCE_SECTION, STYLE_ROW, Subpage};
+    let glass_draws = |state: &State| {
+        scene(state)
+            .draw
+            .iter()
+            .filter(|draw| matches!(draw, crate::renderer::Draw::Glass(..)))
+            .count()
+    };
+    let mut state = ready();
+    state.open(2);
+    state.focus = Target::Sidebar(APPEARANCE_SECTION);
+    state.direction(Direction::Down, &controls(&state));
+    state.focus = Target::Sidebar(APPEARANCE_SECTION);
+    state.section = APPEARANCE_SECTION;
+    state.direction(Direction::Right, &controls(&state));
+    assert_eq!(state.focus, Target::Setting(STYLE_ROW));
+    let glass = glass_draws(&state);
+    assert!(state.activate().is_empty());
+    assert_eq!(state.subpage, Some(Subpage::Style(UiStyle::Glass)));
+    assert_eq!(state.focus, Target::Choice(0));
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.preferences.ui_style, UiStyle::Tonal);
+    assert!(glass_draws(&state) < glass);
+    state.back();
+    assert_eq!(state.preferences.ui_style, UiStyle::Glass);
+    assert_eq!(state.focus, Target::Setting(STYLE_ROW));
+    state.activate();
+    for _ in 0..4 {
+        state.direction(Direction::Down, &controls(&state));
+    }
+    assert_eq!(state.preferences.ui_style, UiStyle::Contrast);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.ui_style, UiStyle::Contrast);
+    assert_eq!(state.subpage, None);
+    let saved = serde_json::to_value(&state.preferences).unwrap();
+    assert_eq!(saved["ui_style"], "contrast");
+    // Every style draws Home, Apps and Settings.
+    for style in UiStyle::ALL {
+        state.preferences.ui_style = style;
+        for page in 0..3 {
+            state.open(page);
+            assert!(!scene(&state).draw.is_empty());
+        }
+    }
+}
+
+#[test]
+fn phone_page_lists_notes_ok_deletes_and_home_shows_the_newest() {
+    use crate::model::HomeWidget;
+    use crate::state::{Group, PHONE_LINK_ROW, PHONE_SETUP_ROW, Subpage};
+    let mut state = ready();
+    state.phone.add_note("Older", false, 24, 100).unwrap();
+    state.phone.add_note("Dinner is in the oven", true, 24, 50).unwrap();
+    assert!(state.preferences.show_widget_anywhere(HomeWidget::Notes));
+    let texts = |state: &State| -> Vec<String> {
+        scene(state)
+            .draw
+            .iter()
+            .filter_map(|draw| match draw {
+                crate::renderer::Draw::Text(text, ..) => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    };
+    let home = texts(&state);
+    assert!(home.iter().any(|text| text == "Dinner is in the oven"));
+    assert!(home.iter().any(|text| text == "Older"));
+    state.preferences.notes_all = false;
+    let home = texts(&state);
+    assert!(home.iter().any(|text| text == "+1 more"));
+    assert!(!home.iter().any(|text| text == "Older"));
+    state.open(2);
+    state.section = crate::state::SYSTEM_SECTION;
+    state.focus = Target::Group(Group::Phone);
+    state.activate();
+    assert_eq!(state.subpage, Some(Subpage::Group(Group::Phone)));
+    assert_eq!(state.focus, Target::Setting(PHONE_LINK_ROW));
+    assert_eq!(state.activate(), vec![crate::state::Effect::Save]);
+    assert!(state.preferences.phone_link);
+    state.back();
+    // Widgets › Notes holds the size, the notes and a way back to the link.
+    state.subpage = Some(Subpage::Notes);
+    state.focus = Target::Setting(crate::state::NOTES_WIDTH_ROW);
+    let width = state.preferences.notes_width;
+    state.activate();
+    assert_ne!(state.preferences.notes_width, width);
+    let page = controls(&state);
+    assert!(page.iter().any(|control| control.target == Target::Note(1)));
+    state.focus = Target::Note(0);
+    state.activate();
+    assert!(state.phone_changed);
+    assert_eq!(state.phone.notes.len(), 1);
+    assert_eq!(state.phone.notes[0].text, "Older");
+    assert_eq!(state.focus, Target::Note(0));
+    state.activate();
+    assert!(state.phone.notes.is_empty());
+    assert_eq!(state.focus, Target::Setting(crate::state::NOTES_LINK_ROW));
+    state.activate();
+    assert_eq!(state.subpage, Some(Subpage::Group(Group::Phone)));
+}
+
+#[test]
+fn slideshow_motion_redraws_every_frame_after_the_transition() {
+    let mut state = ready();
+    state.preferences.slideshow_zoom = 6;
+    state.slideshow = Some(crate::state::Slideshow {
+        changed: std::time::Instant::now(),
+        transition: crate::model::SlideTransition::Crossfade,
+        count: 3,
+        seed: 7,
+    });
+    state.previous_background = None;
+    state.dirty = false;
+    state.tick();
+    assert!(state.dirty);
+    state.preferences.slideshow_zoom = 0;
+    state.preferences.slideshow_pan = 0;
+    state.preferences.slideshow_tilt_tenths = 0;
+    state.dirty = false;
+    state.tick();
+    assert!(!state.dirty);
+}
+
+#[test]
+fn girlfriend_mode_shows_her_own_lines() {
+    let mut state = ready();
+    state.preferences.greeting_style = crate::greetings::GreetingStyle::Love;
+    state.preferences.greeting_name = "Anna".into();
+    state.preferences.widget_shadow = crate::model::WidgetShadow::Card;
+    state.phone.lines = (0..40)
+        .map(|i| crate::phone_link::Line {
+            title: format!("Line {i} for you, {{name}}, have a lovely evening together"),
+            subtitle: "Second line".into(),
+        })
+        .collect();
+    let now = time::OffsetDateTime::from_unix_timestamp(1_797_692_079).unwrap();
+    crate::greeting_tick(&mut state, now);
+    let phrase = state.greetings.current.clone().expect("a phrase");
+    let words: Vec<String> = scene(&state)
+        .draw
+        .iter()
+        .filter_map(|draw| match draw {
+            crate::renderer::Draw::Text(text, ..) => Some(text.trim().to_owned()),
+            _ => None,
+        })
+        .collect();
+    eprintln!("{phrase:?}\n{words:?}");
+    let first = phrase.title.split(' ').next().unwrap();
+    assert!(words.iter().any(|word| word == first), "{first} in {words:?}");
+}
+
+#[test]
+fn patch_notes_show_once_after_an_update_and_ok_closes_them() {
+    let current = env!("CARGO_PKG_VERSION");
+    // Every version's notes exist in English, and German when the language is German.
+    let notes = crate::state::patch_notes_since("", current, "en");
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].0, current);
+    assert!(!crate::state::patch_notes_since("3.17.2", current, "de")[0].1.is_empty());
+    assert!(crate::state::patch_notes_since(current, current, "en").is_empty());
+    // A fresh install starts without them.
+    let mut state = ready();
+    state.preferences.seen_version.clear();
+    state.check_patch_notes(true);
+    assert!(state.patch_notes.is_none());
+    assert_eq!(state.preferences.seen_version, current);
+    // After an update they show over Home; arrows do nothing, OK closes and saves.
+    state.preferences.seen_version = "3.17.2".into();
+    state.check_patch_notes(false);
+    assert!(state.patch_notes.is_some());
+    assert!(scene(&state).draw.iter().any(|draw| matches!(
+        draw,
+        crate::renderer::Draw::Text(label, ..) if *label == format!("Luma {current}")
+    )));
+    assert!(state.direction(Direction::Down, &controls(&state)).is_empty());
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert!(state.patch_notes.is_none());
+    assert_eq!(state.preferences.seen_version, current);
+    state.check_patch_notes(false);
+    assert!(state.patch_notes.is_none());
 }

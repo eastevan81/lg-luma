@@ -48,9 +48,11 @@ has_signal() {
   luna luna://com.webos.service.eim/getAllInputStatus '{}' | tr -d ' \n' | tr '{' '\n' |
     grep "\"appId\":\"$1\"" | grep -q '"hdmiSignalExist":true'
 }
+# check [seconds]: wait up to that long (default GRACE) for a picture before opening Luma.
 check() {
   waited=0
-  while [ "$waited" -le "$GRACE" ]; do
+  limit=${1:-$GRACE}
+  while [ "$waited" -le "$limit" ]; do
     input=$(front_hdmi)
     [ -n "$input" ] || { echo "$(date '+%T' 2> /dev/null) front is not an HDMI input"; return 0; }
     has_signal "$input" && { echo "$(date '+%T' 2> /dev/null) $input shows a picture"; return 0; }
@@ -63,8 +65,9 @@ check() {
 }
 watch() {
   echo $$ > "$PIDFILE"
-  # A full boot: the last input comes up on its own.
-  [ "$1" = boot ] && check
+  # A full boot: the last input has been on screen for a while before Homebrew runs this hook,
+  # so a device that sends a picture already does; decide at once.
+  [ "$1" = boot ] && check 1
   while enabled && [ -f "$APP_DIR/appinfo.json" ]; do
     armed=0
     /usr/bin/luna-send -i luna://com.webos.service.tvpower/power/getPowerState '{"subscribe":true}' < /dev/null 2> /dev/null |

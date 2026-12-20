@@ -19,6 +19,7 @@ fn configured() -> State {
         longitude: 16.3721,
     };
     state.weather.cache = Some(weather::Cache {
+        days: Vec::new(),
         key: location.key(),
         updated_at: crate::state::unix_now() as i64,
         reading: weather::Reading {
@@ -483,8 +484,9 @@ fn location_toggle_supports_remote_and_pointer_without_changing_forecast_or_cach
     assert_eq!(state.activate(), [Effect::Save]);
     assert!(!state.preferences.extra_weather[0].show_location);
     assert!(!state.preferences.weather_show_location);
+    // The header clock is hidden in Settings: Up from the first row stays on the page.
     state.direction(Direction::Up, &controls(&state));
-    assert_eq!(state.focus, Target::SettingsMenu);
+    assert_ne!(state.focus, Target::SettingsMenu);
 }
 
 #[test]

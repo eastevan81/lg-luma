@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 use std::time::Instant;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum GreetingStyle {
     #[default]
@@ -15,15 +15,18 @@ pub enum GreetingStyle {
     Nice,
     Rude,
     Naughty,
+    /// Girlfriend mode: loving lines with the name from Settings.
+    Love,
     Random,
 }
 
 impl GreetingStyle {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Classic,
         Self::Nice,
         Self::Rude,
         Self::Naughty,
+        Self::Love,
         Self::Random,
     ];
     pub fn label_key(self) -> &'static str {
@@ -32,6 +35,7 @@ impl GreetingStyle {
             Self::Nice => "greetingNice",
             Self::Rude => "greetingRude",
             Self::Naughty => "greetingNaughty",
+            Self::Love => "greetingLove",
             Self::Random => "greetingRandom",
         }
     }
@@ -41,6 +45,7 @@ impl GreetingStyle {
             Self::Nice => "greetingNiceHint",
             Self::Rude => "greetingRudeHint",
             Self::Naughty => "greetingNaughtyHint",
+            Self::Love => "greetingLoveHint",
             Self::Random => "greetingRandomHint",
         }
     }
@@ -79,10 +84,49 @@ pub enum Category {
     Night,
     Still,
     Change,
+    /// Girlfriend mode lines that fit any weather.
+    Any,
 }
 
 impl Category {
-    fn from_label(s: &str) -> Option<Self> {
+    pub const ALL: [Self; 15] = [
+        Self::ClearNice,
+        Self::Chilly,
+        Self::Cold,
+        Self::Frost,
+        Self::Hot,
+        Self::Cloudy,
+        Self::Rain,
+        Self::Thunder,
+        Self::Snow,
+        Self::Wind,
+        Self::Fog,
+        Self::Night,
+        Self::Still,
+        Self::Change,
+        Self::Any,
+    ];
+    /// The name in the phrase files and on the phone page.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::ClearNice => "clear_nice",
+            Self::Chilly => "chilly",
+            Self::Cold => "cold",
+            Self::Frost => "frost",
+            Self::Hot => "hot",
+            Self::Cloudy => "cloudy",
+            Self::Rain => "rain",
+            Self::Thunder => "thunder",
+            Self::Snow => "snow",
+            Self::Wind => "wind",
+            Self::Fog => "fog",
+            Self::Night => "night",
+            Self::Still => "still",
+            Self::Change => "change",
+            Self::Any => "any",
+        }
+    }
+    pub fn from_label(s: &str) -> Option<Self> {
         Some(match s {
             "clear_nice" => Self::ClearNice,
             "chilly" => Self::Chilly,
@@ -98,6 +142,7 @@ impl Category {
             "night" => Self::Night,
             "still" => Self::Still,
             "change" => Self::Change,
+            "any" => Self::Any,
             _ => return None,
         })
     }
@@ -117,6 +162,7 @@ impl Category {
             Self::Night => "night",
             Self::Still => "still",
             Self::Change => "change",
+            Self::Any => "any",
         }
     }
     pub fn harsh(self) -> bool {
@@ -132,17 +178,19 @@ impl Category {
             Self::Hot => 0xffb651,
             Self::Snow | Self::Rain | Self::Thunder => 0x9bdbfa,
             Self::Cloudy | Self::Fog => 0xc4c7d3,
-            Self::ClearNice => 0xff859d,
+            Self::ClearNice | Self::Any => 0xff859d,
             _ => 0xffa66c,
         }
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Template {
     pub category: Category,
     pub title: String,
     pub subtitle: String,
+    /// Time of day or weekday the line is for (girlfriend mode); empty: always.
+    pub tags: Vec<String>,
 }
 
 /// The Rude lines.
@@ -156,7 +204,9 @@ pub fn templates_for(style: GreetingStyle) -> &'static [Template] {
     static NICE: OnceLock<Vec<Template>> = OnceLock::new();
     static RUDE: OnceLock<Vec<Template>> = OnceLock::new();
     static NAUGHTY: OnceLock<Vec<Template>> = OnceLock::new();
+    static LOVE: OnceLock<Vec<Template>> = OnceLock::new();
     match style {
+        GreetingStyle::Love => LOVE.get_or_init(|| parse(include_str!("greeting-phrases-love.md"))),
         GreetingStyle::Nice => NICE.get_or_init(|| parse(include_str!("greeting-phrases-nice.md"))),
         GreetingStyle::Naughty => {
             NAUGHTY.get_or_init(|| parse(include_str!("greeting-phrases-naughty.md")))
@@ -175,10 +225,18 @@ fn parse(source: &str) -> Vec<Template> {
             } else if let (Some(category), Some(phrase)) = (current, line.strip_prefix("- "))
                 && let Some((title, subtitle)) = phrase.split_once(" — ")
             {
+                let (subtitle, tags) = match subtitle.strip_suffix(']').and_then(|s| s.rsplit_once(" [")) {
+                    Some((subtitle, tags)) => (
+                        subtitle,
+                        tags.split(',').map(|tag| tag.trim().to_owned()).collect(),
+                    ),
+                    None => (subtitle, Vec::new()),
+                };
                 table.push(Template {
                     category,
                     title: title.into(),
                     subtitle: subtitle.into(),
+                    tags,
                 });
             }
         }
@@ -243,9 +301,33 @@ pub struct Engine {
     new_label: String,
     delta: i32,
     chosen_style: Option<GreetingStyle>,
+    /// The name girlfriend mode puts into its lines.
+    pub name: String,
+    /// Own lines sent from the phone for girlfriend mode, mixed in with the built-in ones.
+    pub own_lines: Vec<(String, String)>,
+    /// Lines edited on the phone, replacing a style's built-in ones (hidden lines left out).
+    custom: std::collections::HashMap<GreetingStyle, Vec<Template>>,
+    chosen_own: usize,
+    chosen_name: String,
 }
 
 impl Engine {
+    /// A style's lines: edited on the phone, or the built-in ones.
+    pub fn lines(&self, style: GreetingStyle) -> &[Template] {
+        self.custom
+            .get(&style)
+            .map_or_else(|| templates_for(style), Vec::as_slice)
+    }
+
+    /// Takes the phone's edited lines; the next sync picks a new line when they changed.
+    pub fn set_custom(&mut self, custom: std::collections::HashMap<GreetingStyle, Vec<Template>>) {
+        if self.custom != custom {
+            self.custom = custom;
+            self.chosen_style = None;
+            self.current = None;
+        }
+    }
+
     /// Choose the headline for the current reading. Returns true when `history` changed and
     /// preferences should be saved. Without a valid reading the Classic greeting is shown.
     pub fn sync(
@@ -257,6 +339,10 @@ impl Engine {
         day: i32,
         hour: u8,
     ) -> bool {
+        if style == GreetingStyle::Love {
+            self.sync_love(reading.map(|(r, _)| r).filter(|r| r.valid()), now, day, hour);
+            return false;
+        }
         let Some((reading, updated_at)) = reading.filter(|(r, _)| r.valid()) else {
             if self.current.is_some() {
                 self.previous = self.current.take();
@@ -349,7 +435,8 @@ impl Engine {
         {
             return save;
         }
-        let choices: Vec<_> = templates_for(style)
+        let choices: Vec<_> = self
+            .lines(style)
             .iter()
             .filter(|t| {
                 if t.category != category {
@@ -386,8 +473,11 @@ impl Engine {
             index = (index + 1) % choices.len();
         }
         let selected = choices[index];
+        let name = self.name.trim();
+        let name = if name.is_empty() { "you" } else { name };
         let fill = |text: &str| {
-            text.replace("{N}", &run.to_string())
+            text.replace("{name}", name)
+                .replace("{N}", &run.to_string())
                 .replace("{old}", &self.old_label)
                 .replace("{new}", &self.new_label)
                 .replace("{delta}", &self.delta.abs().to_string())
@@ -404,6 +494,79 @@ impl Engine {
         self.chosen_bucket = bucket;
         self.chosen_style = Some(style);
         save
+    }
+}
+
+impl Engine {
+    /// Girlfriend mode: a loving line for the weather (or any weather), the time of day and the
+    /// weekday, with the name filled in. Works without a weather location too. Changes every
+    /// three hours.
+    fn sync_love(&mut self, reading: Option<Reading>, now: i64, day: i32, hour: u8) {
+        let weather = reading.map(|reading| weather_category(reading, hour));
+        let weekday = day.rem_euclid(7) as usize; // 1970-01-01 was a Thursday.
+        let weekday = (weekday + 3) % 7; // 0 = Monday
+        let time = match hour {
+            5..=11 => "morning",
+            12..=17 => "afternoon",
+            18..=22 => "evening",
+            _ => "night",
+        };
+        let today = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"][weekday];
+        let fits = |template: &&Template| {
+            (template.category == Category::Any || Some(template.category) == weather)
+                && template.tags.iter().all(|tag| {
+                    tag == time || tag == today || (tag == "weekend" && weekday >= 5)
+                })
+        };
+        let bucket = now.div_euclid(3 * 3600);
+        let category = weather.unwrap_or(Category::Any);
+        if self.current.is_some()
+            && self.chosen_style == Some(GreetingStyle::Love)
+            && self.chosen_bucket == bucket
+            && self.chosen_category == Some(category)
+            && self.chosen_name == self.name
+            && self.chosen_own == self.own_lines.len()
+        {
+            return;
+        }
+        let own: Vec<Template> = self
+            .own_lines
+            .iter()
+            .map(|(title, subtitle)| Template {
+                category: Category::Any,
+                title: title.clone(),
+                subtitle: subtitle.clone(),
+                tags: Vec::new(),
+            })
+            .collect();
+        let choices: Vec<_> = self
+            .lines(GreetingStyle::Love)
+            .iter()
+            .filter(fits)
+            .chain(own.iter())
+            .collect();
+        if choices.is_empty() {
+            return;
+        }
+        let seed = (bucket as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(23)
+            ^ (category as u64).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let index = (seed % choices.len() as u64) as usize;
+        let selected = choices[index];
+        let name = self.name.trim();
+        let name = if name.is_empty() { "love" } else { name };
+        let phrase = Phrase {
+            category,
+            title: selected.title.replace("{name}", name),
+            subtitle: selected.subtitle.replace("{name}", name),
+        };
+        self.previous = self.current.replace(phrase);
+        self.changed_at = Some(Instant::now());
+        self.last_choice = Some(index);
+        self.chosen_category = Some(category);
+        self.chosen_bucket = bucket;
+        self.chosen_style = Some(GreetingStyle::Love);
+        self.chosen_name = self.name.clone();
+        self.chosen_own = self.own_lines.len();
     }
 }
 
@@ -456,6 +619,34 @@ pub fn accent_word(title: &str) -> Option<&str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn girlfriend_mode_fits_time_day_and_weather_and_uses_the_name() {
+        let lines = templates_for(GreetingStyle::Love);
+        assert!((60..=80).contains(&lines.len()), "{}", lines.len());
+        assert!(lines.iter().all(|line| !line.subtitle.contains('[')));
+        let mut engine = Engine {
+            name: "Mia".into(),
+            ..Engine::default()
+        };
+        // A Friday evening, no weather location.
+        let friday = 20_000 + ((4 - (20_000 + 3) % 7) + 7) % 7;
+        let now = i64::from(friday) * 86_400 + 19 * 3600;
+        engine.sync(GreetingStyle::Love, &mut Vec::new(), None, now, friday, 19);
+        let phrase = engine.current.clone().expect("a line without weather");
+        assert!(!phrase.title.contains("{name}") && !phrase.subtitle.contains("{name}"));
+        let chosen = lines
+            .iter()
+            .find(|line| line.title.replace("{name}", "Mia") == phrase.title)
+            .unwrap();
+        assert!(chosen.tags.iter().all(|tag| ["evening", "fri"].contains(&tag.as_str())));
+        // Stable within the three hours, new after.
+        engine.sync(GreetingStyle::Love, &mut Vec::new(), None, now + 60, friday, 19);
+        assert_eq!(engine.current.as_ref(), Some(&phrase));
+        engine.name = String::new();
+        engine.sync(GreetingStyle::Love, &mut Vec::new(), None, now + 60, friday, 19);
+        assert!(!engine.current.as_ref().unwrap().title.contains("Mia"));
+    }
+
     use super::*;
     fn reading(t: f64, code: u8) -> Reading {
         Reading {
@@ -593,6 +784,29 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn edited_lines_replace_a_style_and_fill_in_the_name() {
+        let category = weather_category(reading(20., 0), 12);
+        let mut engine = Engine::default();
+        engine.name = "Mia".into();
+        engine.sync(GreetingStyle::Rude, &mut vec![], Some((reading(20., 0), 1)), 10, 1, 12);
+        let mut custom = std::collections::HashMap::new();
+        custom.insert(
+            GreetingStyle::Rude,
+            vec![Template {
+                category,
+                title: "Hey **{name}**".into(),
+                subtitle: "*Own* line".into(),
+                tags: vec![],
+            }],
+        );
+        engine.set_custom(custom);
+        engine.sync(GreetingStyle::Rude, &mut vec![], Some((reading(20., 0), 1)), 10, 1, 12);
+        let phrase = engine.current.unwrap();
+        assert_eq!(phrase.title, "Hey **Mia**");
+        assert_eq!(phrase.subtitle, "*Own* line");
+    }
+
     #[test]
     fn each_style_uses_its_own_lines_and_random_mixes_them() {
         let line = |style, now| {

@@ -1,4 +1,4 @@
-//! Settings › System › Phone setup: Home Assistant and NAS connection details typed on the owner's
+//! Settings › System › Phone setup: NAS connection details typed on the owner's
 //! phone instead of with the remote. While the TV shows the QR dialog this worker serves a small
 //! page; every saved change goes back to the launcher, which stores it in its preferences.
 //! Secrets are write-only: the page learns whether a token or password is stored, never its value.
@@ -6,7 +6,7 @@ use crate::companion::{
     Request, Session, error_response, listen, local_peer, random_token, read_exact,
     redirect_to_page, response, session,
 };
-use crate::model::{HomeAssistantSettings, WebDavSettings};
+use crate::model::WebDavSettings;
 use serde::Deserialize;
 use std::{
     io::BufReader,
@@ -28,7 +28,6 @@ const STOP: u64 = u64::MAX;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Connections {
-    pub home_assistant: HomeAssistantSettings,
     pub webdav: WebDavSettings,
 }
 
@@ -105,9 +104,6 @@ impl Drop for Service {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct Form {
-    ha_url: String,
-    ha_token: String,
-    clear_ha: bool,
     webdav_url: String,
     webdav_username: String,
     webdav_password: String,
@@ -124,22 +120,6 @@ fn clean(text: &str, limit: usize) -> Result<String, String> {
 
 fn apply(current: &Connections, form: &Form) -> Result<Connections, String> {
     let mut next = current.clone();
-    if form.clear_ha {
-        next.home_assistant = HomeAssistantSettings::default();
-    } else {
-        let url = clean(&form.ha_url, 300)?.trim_end_matches('/').to_owned();
-        if !url.is_empty() && crate::home_assistant::websocket_url(&url).is_none() {
-            return Err("Enter the Home Assistant address as http://… or https://…, e.g. http://homeassistant.local:8123".into());
-        }
-        next.home_assistant.url = url;
-        let token = clean(&form.ha_token, 1000)?;
-        if !token.is_empty() {
-            if token.contains(char::is_whitespace) {
-                return Err("The access token must not contain spaces.".into());
-            }
-            next.home_assistant.token = token;
-        }
-    }
     if form.clear_webdav {
         next.webdav = WebDavSettings::default();
     } else {
@@ -163,12 +143,6 @@ fn apply(current: &Connections, form: &Form) -> Result<Connections, String> {
 /// `null`. Runs on the phone setup worker, never on the SDL thread.
 fn check(connections: &Connections) -> serde_json::Value {
     let result = |ok: bool, message: String| serde_json::json!({"ok": ok, "message": message});
-    let home_assistant = connections.home_assistant.configured().then(|| {
-        match crate::home_assistant::check(&connections.home_assistant) {
-            Ok(()) => result(true, "Connected to Home Assistant.".into()),
-            Err(error) => result(false, error),
-        }
-    });
     let nas = connections.webdav.configured().then(|| {
         match crate::webdav::scan(
             &crate::webdav::agent(),
@@ -182,13 +156,11 @@ fn check(connections: &Connections) -> serde_json::Value {
             Err(error) => result(false, error),
         }
     });
-    serde_json::json!({"home_assistant": home_assistant, "nas": nas})
+    serde_json::json!({"nas": nas})
 }
 
 fn listing(current: &Connections) -> serde_json::Value {
     serde_json::json!({
-        "ha_url": current.home_assistant.url,
-        "ha_token_set": !current.home_assistant.token.is_empty(),
         "webdav_url": current.webdav.url,
         "webdav_username": current.webdav.username,
         "webdav_password_set": !current.webdav.password.is_empty(),
@@ -392,10 +364,6 @@ mod tests {
     #[test]
     fn empty_secrets_keep_the_stored_ones() {
         let current = Connections {
-            home_assistant: HomeAssistantSettings {
-                url: "http://ha:8123".into(),
-                token: "secret".into(),
-            },
             webdav: WebDavSettings {
                 url: "http://nas:5005/photo".into(),
                 username: "tv".into(),
@@ -403,20 +371,16 @@ mod tests {
             },
         };
         let form = Form {
-            ha_url: "http://192.168.1.20:8123/".into(),
             webdav_url: "http://nas:5005/photo/TV".into(),
             webdav_username: "tv".into(),
             ..Default::default()
         };
         let next = apply(&current, &form).unwrap();
-        assert_eq!(next.home_assistant.url, "http://192.168.1.20:8123");
-        assert_eq!(next.home_assistant.token, "secret");
         assert_eq!(next.webdav.password, "pw");
-        assert!(!listing(&next).to_string().contains("secret"));
+        assert!(!listing(&next).to_string().contains("\"pw\""));
         let cleared = apply(
             &current,
             &Form {
-                clear_ha: true,
                 clear_webdav: true,
                 ..Default::default()
             },
@@ -427,7 +391,7 @@ mod tests {
             apply(
                 &current,
                 &Form {
-                    ha_url: "ha:8123".into(),
+                    webdav_url: "ftp://nas".into(),
                     ..Default::default()
                 }
             )

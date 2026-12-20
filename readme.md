@@ -26,10 +26,19 @@ the stock Luma). Additions in this fork:
   downscaling uses Lanczos. Up to 20 NAS pictures are kept prepared on the TV, so the next one
   shows at once. Fit shows black bars. Refresh NAS reads the folder again at once; a full scan
   forgets chosen folders and kept pictures that are gone from the NAS.
-- Default colour: 14 gradient styles, chosen with left and right on a row of colour dots. It shows
-  when there is no picture yet or a picture is missing.
-- Home Assistant entity widgets with live state over the WebSocket API.
-- System › Phone setup for Home Assistant and NAS details, and System › Delete all data.
+- Default colour: its own page with 14 named gradient tiles. Moving previews the colour, OK keeps
+  it and Back restores the old one. It shows when there is no picture yet or a picture is missing.
+- Appearance › Style: Glass (default), Tonal, Tiles, Minimal or High contrast, previewed live.
+- Slideshow: slow zoom and pan with a different path per picture, optional tilt and Fill screen,
+  and several transitions chosen at random (crossfade, slide, fade through black, zoom, wipe).
+  Luma holds off the TV screen saver while the slideshow runs.
+- 5-day forecast widget (Open-Meteo daily: highest and lowest temperature, sky, wind in m/s).
+- Girlfriend mode in the greeting: loving lines chosen by weather, time of day and weekday, with
+  her name (kept on the TV only) and her own lines from the phone.
+- System › Phone & web settings: a saved link on the home Wi-Fi for notes on Home (kept on
+  screen or with an expiry, deleted with the remote), her lines and the main settings. New link
+  stops the old one. Also NAS setup by phone, and System › Maintenance › Delete all data.
+- The favourites bar shows the last app list at start, with placeholders at the real tile spots.
 - Updates come from this repository: Homebrew feed
   `https://raw.githubusercontent.com/eastevan81/lg-luma/main/repo/repo.json`.
 
@@ -69,7 +78,7 @@ https://github.com/user-attachments/assets/cae57643-f6b4-47b5-ad7d-0483b32eeb2d
 
 - Customizable app drawer with optional names beneath selected non-favorite apps (General → App drawer → App names, off by default), input icons and recent app switching.
 - Left/right navigation wraps between the first and last app in favorites and the app drawer.
-- Movable greeting, weather, stock and crypto widgets.
+- Movable greeting, weather, 5-day forecast and notes widgets.
 - Choose Kuankuan (default), Breezy, Lucide or Kickstand weather artwork, toggle icons on/off, and optionally hide the location name. Layout previews follow these settings.
 - Offline credits in System → Attributions, with remote and mouse-wheel scrolling.
 - Midnight background and custom uploads, with optional rotation.
@@ -215,7 +224,7 @@ No custom repository needs to be added manually.
 On your computer, replace `TV_IP`:
 
 ```sh
-scp -O dist/com.east.luma_3.17.2_arm.ipk root@TV_IP:/tmp/luma.ipk
+scp -O dist/com.east.luma_3.18.0_arm.ipk root@TV_IP:/tmp/luma.ipk
 ssh root@TV_IP
 ```
 
@@ -413,7 +422,7 @@ checksum-pinned SDL-webOS library; both downloads are cached under `.build/`.
 Output:
 
 ```text
-dist/com.east.luma_3.17.2_arm.ipk
+dist/com.east.luma_3.18.0_arm.ipk
 dist/sha256sums
 dist/repo.json
 dist/app-icon-large.png

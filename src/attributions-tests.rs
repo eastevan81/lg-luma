@@ -8,8 +8,8 @@ fn opened() -> State {
     let mut state = ready();
     state.open(2);
     state.section = SYSTEM_SECTION;
-    state.focus = Target::Setting(5);
-    state.direction(Direction::Down, &controls(&state));
+    state.focus = Target::Group(crate::state::Group::About);
+    assert!(state.activate().is_empty());
     assert_eq!(state.focus, Target::Attributions);
     assert!(state.activate().is_empty());
     assert_eq!(state.subpage, Some(Subpage::Attributions));
@@ -22,6 +22,7 @@ fn attribution_action_has_a_copyright_icon_and_no_chevron() {
     let mut state = ready();
     state.open(2);
     state.section = SYSTEM_SECTION;
+    state.subpage = Some(Subpage::Group(crate::state::Group::About));
     let rendered = scene(&state);
     let rect = rendered
         .controls
@@ -54,7 +55,7 @@ fn attributions_is_read_only_and_restores_system_parent_for_remote_and_pointer()
     state.text("Do not edit the credits");
     assert!(!state.text_input_active());
     assert!(state.back().is_empty());
-    assert_eq!(state.subpage, None);
+    assert_eq!(state.subpage, Some(Subpage::Group(crate::state::Group::About)));
     assert_eq!(state.section, SYSTEM_SECTION);
     assert_eq!(state.focus, Target::Attributions);
     let rendered = scene(&state);
@@ -126,6 +127,7 @@ fn system_attributions_label_is_localized_and_credits_remain_available_offline()
         state.preferences.language = language;
         state.open(2);
         state.section = SYSTEM_SECTION;
+        state.subpage = Some(Subpage::Group(crate::state::Group::About));
         assert!(scene(&state).draw.iter().any(|draw| matches!(draw,
             Draw::Text(label, ..) if label == language.t("attributions"))));
         state.focus = Target::Attributions;

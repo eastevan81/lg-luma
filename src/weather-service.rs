@@ -1,7 +1,9 @@
 //! Dedicated latest-job HTTP workers and an ordered cache writer. No request,
 //! DNS/TLS work or cache write blocks the SDL thread.
 use crate::i18n::Language;
-use crate::weather::{Cache, Command, Location, Reading, parse_locations, parse_reading};
+use crate::weather::{
+    Cache, Command, Day, Location, Reading, parse_days, parse_locations, parse_reading,
+};
 use serde_json::Value;
 use std::{
     fs,
@@ -110,10 +112,10 @@ impl Client {
             ],
         )?)
     }
-    pub fn forecast(&self, location: &Location) -> Result<Reading, String> {
+    pub fn forecast(&self, location: &Location) -> Result<(Reading, Vec<Day>), String> {
         let latitude = location.latitude.to_string();
         let longitude = location.longitude.to_string();
-        parse_reading(&self.request(
+        let value = self.request(
             &self.forecast,
             &[
                 ("latitude", &latitude),
@@ -125,10 +127,16 @@ impl Client {
                 ("hourly", "temperature_2m"),
                 ("past_hours", "3"),
                 ("forecast_hours", "1"),
+                (
+                    "daily",
+                    "weather_code,temperature_2m_max,temperature_2m_min,wind_speed_10m_max",
+                ),
+                ("forecast_days", "5"),
                 ("temperature_unit", "celsius"),
                 ("timezone", "auto"),
             ],
-        )?)
+        )?;
+        Ok((parse_reading(&value)?, parse_days(&value)))
     }
 }
 
@@ -140,7 +148,7 @@ pub enum Response {
     Forecast {
         id: u64,
         key: String,
-        result: Result<Reading, String>,
+        result: Result<(Reading, Vec<Day>), String>,
     },
 }
 #[derive(Default)]
@@ -343,6 +351,7 @@ mod tests {
             std::env::temp_dir().join(format!("luma-weather-cache-{}", std::process::id()));
         let path = directory.join("preferences.weather.json");
         let cache = Cache {
+            days: Vec::new(),
             key: "48.2085,16.3721".into(),
             updated_at: 1000,
             reading: Reading {

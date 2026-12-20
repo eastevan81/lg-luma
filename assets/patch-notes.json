@@ -1,0 +1,29 @@
+[
+  {
+    "version": "3.18.0",
+    "en": [
+      "Glass tiles fit what each widget shows, and widgets close together join into one tile with rounded inner corners (Appearance › Widget look › Connect widget tiles)",
+      "Glass frost: make the glass darker so text stays readable on bright pictures",
+      "Width and height for the greeting, the 5-day forecast and the notes, each on its own page under Configure",
+      "Notes from your phone: several at once, text sizes, emoji (in colour if you like) and no heart in front",
+      "Write your own greetings on the phone page, with bold and accent text",
+      "Home Assistant can send notes and short alerts that show large for a moment",
+      "Slideshow: pictures drift slowly in zoom, position and tilt at a steady speed, with a transition time from 1 to 10 seconds",
+      "Slideshow shows your notes above the clock",
+      "Backgrounds page grouped into Home picture, Colour, NAS, From your phone and Gallery",
+      "The crypto and stocks widgets are gone"
+    ],
+    "de": [
+      "Glaskacheln passen sich dem Inhalt an, nahe Widgets verschmelzen zu einer Kachel mit runden Innenecken (Darstellung › Widget-Look › Widget-Kacheln verbinden)",
+      "Glas-Mattierung: dunkleres Glas hält Text auf hellen Bildern lesbar",
+      "Breite und Höhe für Begrüßung, 5-Tage-Vorhersage und Notizen, jeweils auf einer eigenen Seite unter Konfigurieren",
+      "Notizen vom Handy: mehrere gleichzeitig, Textgrößen, Emojis (auf Wunsch farbig) und ohne Herz davor",
+      "Eigene Begrüßungen auf der Handy-Seite schreiben, mit fettem und farbigem Text",
+      "Home Assistant kann Notizen und kurze Hinweise senden, die kurz groß erscheinen",
+      "Diashow: Bilder gleiten langsam und gleichmäßig in Zoom, Position und Neigung, mit einer Übergangszeit von 1 bis 10 Sekunden",
+      "Die Diashow zeigt deine Notizen über der Uhr",
+      "Hintergründe-Seite gegliedert in Home-Bild, Farbe, NAS, Vom Handy und Galerie",
+      "Die Krypto- und Aktien-Widgets sind entfernt"
+    ]
+  }
+]

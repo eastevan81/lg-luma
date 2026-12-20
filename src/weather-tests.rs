@@ -27,6 +27,7 @@ fn preferences() -> Preferences {
 }
 fn cache(updated_at: i64) -> Cache {
     Cache {
+        days: Vec::new(),
         key: place().key(),
         updated_at,
         reading: reading(),
@@ -154,7 +155,7 @@ fn cold_boot_retries_without_leaving_home_and_recovers_when_network_is_ready() {
         weather.sync(&preferences, true, 1011).0.is_none(),
         "Only one request may be in flight"
     );
-    let (changed, persist) = weather.accept_forecast(id, &location.key(), Ok(reading()), 1012);
+    let (changed, persist) = weather.accept_forecast(id, &location.key(), Ok((reading(), Vec::new())), 1012);
     assert!(changed);
     assert!(matches!(persist, Some(Command::Persist(_))));
     assert_eq!(weather.reading(&place()), Some(reading()));
@@ -233,7 +234,7 @@ fn removed_disabled_or_changed_locations_reject_in_flight_results() {
     weather.remove_location();
     preferences.weather_location = None;
     assert_eq!(
-        weather.accept_forecast(id, &location.key(), Ok(reading()), 1001),
+        weather.accept_forecast(id, &location.key(), Ok((reading(), Vec::new())), 1001),
         (false, None)
     );
     assert!(weather.cache.is_none());
@@ -244,7 +245,7 @@ fn removed_disabled_or_changed_locations_reject_in_flight_results() {
     preferences.show_weather = false;
     weather.sync(&preferences, true, 1003);
     assert_eq!(
-        weather.accept_forecast(id, &location.key(), Ok(reading()), 1004),
+        weather.accept_forecast(id, &location.key(), Ok((reading(), Vec::new())), 1004),
         (false, None)
     );
     preferences.show_weather = true;
@@ -264,12 +265,12 @@ fn removed_disabled_or_changed_locations_reject_in_flight_results() {
         panic!();
     };
     assert_eq!(
-        weather.accept_forecast(old, &old_location.key(), Ok(reading()), 1007),
+        weather.accept_forecast(old, &old_location.key(), Ok((reading(), Vec::new())), 1007),
         (false, None)
     );
     assert!(
         weather
-            .accept_forecast(new, &new_location.key(), Ok(reading()), 1007)
+            .accept_forecast(new, &new_location.key(), Ok((reading(), Vec::new())), 1007)
             .0
     );
     assert_eq!(weather.cache.as_ref().unwrap().key, new_location.key());
@@ -319,4 +320,33 @@ fn malformed_weather_preferences_do_not_lose_existing_favorites() {
     let old: Preferences = serde_json::from_value(json!({"background":"forest"})).unwrap();
     assert!(old.show_weather);
     assert!(old.weather_location.is_none());
+}
+
+#[test]
+fn the_five_day_forecast_reads_daily_values_and_stops_at_a_gap() {
+    let value = json!({"daily": {
+        "weather_code": [3, 61, 0, 71, 45, 2],
+        "temperature_2m_max": [12.4, 9.0, 15.2, 1.0, 4.5, 8.0],
+        "temperature_2m_min": [4.1, 3.0, 6.0, -2.5, 0.5, 1.0],
+        "wind_speed_10m_max": [18.0, null, 7.2, 30.0, 10.0, 5.0]
+    }});
+    let days = parse_days(&value);
+    assert_eq!(days.len(), 5);
+    assert_eq!(days[0], Day { code: 3, max: 12.4, min: 4.1, wind: 18.0 });
+    assert_eq!(days[1].wind, 0.);
+    assert_eq!(days[3].min, -2.5);
+    let broken = json!({"daily": {
+        "weather_code": [3, 61],
+        "temperature_2m_max": [12.4, "x"],
+        "temperature_2m_min": [4.1, 3.0]
+    }});
+    assert_eq!(parse_days(&broken).len(), 1);
+    assert!(parse_days(&json!({})).is_empty());
+    // Older caches without days still load.
+    let cache: Cache = serde_json::from_value(json!({
+        "key": "1,2", "updated_at": 5,
+        "reading": {"temperature": 3.0, "code": 1, "is_day": true}
+    }))
+    .unwrap();
+    assert!(cache.days.is_empty());
 }

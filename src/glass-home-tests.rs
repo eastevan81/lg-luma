@@ -314,8 +314,6 @@ fn widget_configuration_has_no_visibility_or_position_rows() {
         assert_eq!(state.focus, Target::WidgetCell(cell));
     }
     // Existing widget types remain available for additional instances.
-    state.preferences.crypto.enabled = true;
-    state.preferences.stocks.enabled = true;
     state.focus = Target::WidgetCell(15);
     state.activate();
     assert_eq!(state.focus, Target::AddWidget(HomeWidget::ExtraWeather(0)));

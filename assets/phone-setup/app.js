@@ -8,11 +8,6 @@ function message(text, error = false) {
 }
 
 function show(config) {
-  element('ha_url').value = config.ha_url;
-  element('ha_token').value = '';
-  element('ha_token').placeholder = config.ha_token_set
-    ? 'Stored on the TV · paste to replace'
-    : 'Paste the token';
   element('webdav_url').value = config.webdav_url;
   element('webdav_username').value = config.webdav_username;
   element('webdav_password').value = '';
@@ -34,7 +29,6 @@ function result(id, check, label) {
 }
 
 function clearResults() {
-  result('ha_check', null);
   result('nas_check', null);
 }
 
@@ -50,7 +44,7 @@ async function load() {
 
 function setBusy(value) {
   busy = value;
-  for (const id of ['save', 'test', 'clear_ha', 'clear_webdav']) element(id).disabled = value;
+  for (const id of ['save', 'test', 'clear_webdav']) element(id).disabled = value;
 }
 
 async function send(route, extra = {}) {
@@ -59,8 +53,6 @@ async function send(route, extra = {}) {
   clearResults();
   message(route === 'save' ? 'Saving and checking the connection…' : 'Checking the connection…');
   const body = {
-    ha_url: element('ha_url').value,
-    ha_token: element('ha_token').value,
     webdav_url: element('webdav_url').value,
     webdav_username: element('webdav_username').value,
     webdav_password: element('webdav_password').value,
@@ -75,9 +67,8 @@ async function send(route, extra = {}) {
     const reply = await response.json();
     if (!response.ok) throw new Error(reply.error || 'The TV could not do this.');
     const checks = reply.checks || {};
-    result('ha_check', checks.home_assistant, 'Home Assistant');
     result('nas_check', checks.nas, 'NAS');
-    const failed = [checks.home_assistant, checks.nas].some((check) => check && !check.ok);
+    const failed = Boolean(checks.nas && !checks.nas.ok);
     if (reply.saved) {
       show(reply);
       message(failed ? 'Saved, but a connection did not work. See above.' : 'Saved.', failed);
@@ -116,6 +107,5 @@ element('form').addEventListener('submit', (event) => {
   send('save');
 });
 element('test').addEventListener('click', () => send('test'));
-element('clear_ha').addEventListener('click', () => send('save', { clear_ha: true }));
 element('clear_webdav').addEventListener('click', () => send('save', { clear_webdav: true }));
 load();

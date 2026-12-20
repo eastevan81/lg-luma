@@ -18,46 +18,6 @@
       <h1>Phone setup</h1>
       <p class="intro">Connection details stay on your TV. Stored secrets are never shown again.</p>
       <form id="form">
-        <h2>Home Assistant</h2>
-        <label class="field"
-          ><span>Address</span
-          ><input
-            id="ha_url"
-            type="text"
-            inputmode="url"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-            placeholder="http://homeassistant.local:8123"
-        /></label>
-        <label class="field"
-          ><span>Long-lived access token</span
-          ><span class="secret"
-            ><input
-              id="ha_token"
-              type="password"
-              autocomplete="off"
-              autocapitalize="off"
-              spellcheck="false"
-              placeholder="Paste the token"
-            /><button
-              type="button"
-              class="secondary reveal"
-              data-for="ha_token"
-              aria-pressed="false"
-            >
-              Show
-            </button></span
-          ></label
-        >
-        <p class="hint">
-          In Home Assistant, sign in as the user for the TV, open your profile › Security ›
-          Long-lived access tokens › Create token. If the name homeassistant.local does not work on
-          the TV, use the IP address.
-        </p>
-        <p id="ha_check" class="check" role="status" aria-live="polite"></p>
-        <button id="clear_ha" type="button" class="secondary wide">Remove Home Assistant</button>
-
         <h2>NAS backgrounds (WebDAV)</h2>
         <label class="field"
           ><span>Folder address</span

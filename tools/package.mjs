@@ -95,7 +95,9 @@ await fs.cp(path.join(out, 'assets'), path.join(stage, 'assets'), {
       'splash.png',
     ].includes(path.basename(source)) &&
     (!['wallpapers', 'thumbnails'].includes(path.basename(path.dirname(source))) ||
-      /^midnight(?:-plain)?(?:@2x)?\.(?:jpg|glass\.png)$/.test(path.basename(source))) &&
+      /^(?:midnight|ocean|forest|aurora|sky|plum|rose|wine|ember|sunset|gold|sand|slate|graphite)(?:-plain)?(?:@2x)?\.(?:jpg|glass\.png)$/.test(
+        path.basename(source),
+      )) &&
     (highResolution || !source.endsWith('@2x.jpg')) &&
     !(
       source.endsWith('.png') && ['logos', 'ui-icons'].includes(path.basename(path.dirname(source)))
@@ -111,6 +113,8 @@ await fs.copyFile(path.join(out, 'assets/splash.png'), path.join(stage, 'splash.
 await fs.chmod(path.join(stage, 'autostart.sh'), 0o755);
 await fs.copyFile(path.join(root, 'tv/power-on.sh'), path.join(stage, 'power-on.sh'));
 await fs.chmod(path.join(stage, 'power-on.sh'), 0o755);
+await fs.copyFile(path.join(root, 'tv/screensaver.sh'), path.join(stage, 'screensaver.sh'));
+await fs.chmod(path.join(stage, 'screensaver.sh'), 0o755);
 for (const file of ['home.sh', 'luma-helper', 'home-filter.js']) {
   await fs.copyFile(
     path.join(

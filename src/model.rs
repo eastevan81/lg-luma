@@ -375,39 +375,27 @@ pub const HOME_GRID_CELLS: usize = HOME_GRID_COLUMNS * HOME_GRID_ROWS;
 pub enum HomeWidget {
     Weather,
     Greeting,
-    Crypto,
-    Stocks,
     ExtraWeather(u8),
-    ExtraCrypto(u8),
-    ExtraStocks(u8),
-    /// One Home Assistant entity; every instance lives in `Preferences::ha_widgets`.
-    HomeAssistant(u8),
+    /// Five days ahead for the main weather location.
+    Forecast,
+    /// Notes sent from the phone link; empty while there are none.
+    Notes,
 }
 
 impl HomeWidget {
     pub fn kind(self) -> Self {
         match self {
             Self::ExtraWeather(_) => Self::Weather,
-            Self::ExtraCrypto(_) => Self::Crypto,
-            Self::ExtraStocks(_) => Self::Stocks,
-            Self::HomeAssistant(_) => Self::HomeAssistant(0),
             kind => kind,
         }
     }
 
-    pub const ALL: [Self; 5] = [
-        Self::Greeting,
-        Self::Weather,
-        Self::Crypto,
-        Self::Stocks,
-        Self::HomeAssistant(0),
-    ];
+    pub const ALL: [Self; 4] = [Self::Greeting, Self::Weather, Self::Forecast, Self::Notes];
 
     pub fn span(self) -> (u8, u8) {
         match self.kind() {
-            Self::Greeting => (4, 1),
+            Self::Greeting | Self::Forecast | Self::Notes => (4, 1),
             Self::Weather => (2, 2),
-            Self::Crypto | Self::Stocks | Self::HomeAssistant(_) => (1, 1),
             _ => unreachable!(),
         }
     }
@@ -416,9 +404,8 @@ impl HomeWidget {
         match self.kind() {
             Self::Weather => "weather",
             Self::Greeting => "greeting",
-            Self::Crypto => "crypto",
-            Self::Stocks => "stocks",
-            Self::HomeAssistant(_) => "homeAssistant",
+            Self::Forecast => "forecast",
+            Self::Notes => "notes",
             _ => unreachable!(),
         }
     }
@@ -428,14 +415,12 @@ impl HomeWidget {
             column: match self.kind() {
                 Self::Greeting => 0,
                 Self::Weather => 0,
-                Self::Crypto => 0,
-                Self::Stocks => 1,
-                Self::HomeAssistant(_) => 2,
+                Self::Forecast | Self::Notes => 2,
                 _ => unreachable!(),
             },
             row: match self.kind() {
-                Self::Weather => 1,
-                Self::Crypto | Self::Stocks | Self::HomeAssistant(_) => 2,
+                Self::Weather | Self::Forecast => 1,
+                Self::Notes => 2,
                 _ => 0,
             },
         }
@@ -519,13 +504,7 @@ impl WidgetPosition {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Preferences {
-    pub extra_crypto: Vec<crate::markets::Settings>,
-    pub extra_stocks: Vec<crate::markets::Settings>,
     pub extra_weather: Vec<WeatherWidgetSettings>,
-    #[serde(deserialize_with = "crate::markets::deserialize_settings")]
-    pub crypto: crate::markets::Settings,
-    #[serde(deserialize_with = "crate::markets::deserialize_settings")]
-    pub stocks: crate::markets::Settings,
     pub weather_small: bool,
     pub weather_show_location: bool,
     pub weather_show_icon: bool,
@@ -540,6 +519,8 @@ pub struct Preferences {
     pub smooth_drawer_fade: bool,
     pub app_launch_counts: BTreeMap<String, u64>,
     pub greeting_position: WidgetPosition,
+    pub forecast_position: WidgetPosition,
+    pub notes_position: WidgetPosition,
     pub weather_position: WidgetPosition,
     /// Read-only marker for migrating the short-lived separate-Date draft.
     #[serde(rename = "date_position", skip_serializing)]
@@ -554,8 +535,26 @@ pub struct Preferences {
     pub ui_sounds: bool,
     pub show_seconds: bool,
     pub show_greeting: bool,
+    pub show_forecast: bool,
+    pub show_notes: bool,
+    /// Greeting and forecast widget sizes in grid cells: 1–6 wide, 1–4 high.
+    pub greeting_width: u8,
+    pub greeting_height: u8,
+    pub forecast_width: u8,
+    pub forecast_height: u8,
+    /// Notes widget size in grid cells: 1–6 wide, 1–4 high.
+    pub notes_width: u8,
+    pub notes_height: u8,
+    /// Several notes while they fit, or only the newest.
+    pub notes_all: bool,
+    /// Notes text size: 0 fits the box, then small, medium, large.
+    pub notes_text: u8,
+    /// System › Phone & web settings: the saved phone link is on.
+    pub phone_link: bool,
     pub greeting_name: String,
     pub show_date: bool,
+    /// The greeting adds the temperature and sky under its line (weather headline styles).
+    pub greeting_weather: bool,
     pub date_format: DateFormat,
     pub input_modes: BTreeMap<String, InputMode>,
     /// Custom names by input app ID; the TV's port and label stay visible as detail.
@@ -595,13 +594,36 @@ pub struct Preferences {
     /// Shadow or outline drawn behind the Home widgets.
     pub widget_shadow: WidgetShadow,
     pub widget_shadow_strength: ShadowStrength,
+    /// Card look: widgets close to each other share one glass tile.
+    pub connect_widgets: bool,
+    /// Seconds one slideshow picture takes to give way to the next (SLIDE_FADES).
+    pub slideshow_fade: u8,
+    /// Emoji in notes and greetings in colour, from the TV's colour emoji font.
+    pub color_emoji: bool,
+    /// The newest version whose patch notes were shown (or that was installed fresh).
+    pub seen_version: String,
+    /// Card look: how much the glass darkens what is behind it, in percent (GLASS_FROSTS).
+    pub glass_frost: u8,
     /// Colour style of the built-in background, also the fallback (see GRADIENT_STYLES).
     pub gradient_style: String,
     /// Minutes without input before the full-screen slideshow starts (0: off).
     pub slideshow_after: u8,
     /// Seconds per slideshow picture.
     pub slideshow_interval: u16,
-    pub slideshow_transition: SlideTransition,
+    /// The transitions to pick from, at random for each picture.
+    pub slideshow_transitions: Vec<SlideTransition>,
+    /// Zoom in percent, one of SLIDE_ZOOMS.
+    pub slideshow_zoom: u8,
+    /// Pan in percent of the free room, one of SLIDE_PANS.
+    pub slideshow_pan: u8,
+    pub slideshow_speed: MotionSpeed,
+    /// A slow tilt of up to 2°, zoomed in enough to hide the corners.
+    /// Largest tilt in tenths of a degree, one of SLIDE_TILTS.
+    pub slideshow_tilt_tenths: u8,
+    /// Notes from the phone beside the slideshow clock.
+    pub slideshow_notes: bool,
+    /// Slideshow pictures fill the screen (cropped), whatever the background's fit.
+    pub slideshow_fill: bool,
     /// A small clock and date in a corner of the slideshow.
     pub slideshow_clock: bool,
     /// The picture's name in the slideshow.
@@ -610,12 +632,11 @@ pub struct Preferences {
     pub resolution_4k: bool,
     /// NAS pictures kept prepared on the TV, so the next one shows at once (0: none).
     pub nas_pool: u8,
-    pub home_assistant: HomeAssistantSettings,
-    /// Home Assistant entity widgets, 1×1 each.
-    pub ha_widgets: Vec<HaWidgetSettings>,
     pub greeting_style: crate::greetings::GreetingStyle,
     pub weather_day_history: Vec<crate::greetings::DayRecord>,
     pub accent: crate::appearance::Accent,
+    /// Appearance › Style.
+    pub ui_style: UiStyle,
 }
 
 /// Where random and rotating backgrounds come from.
@@ -728,30 +749,131 @@ impl ShadowStrength {
     }
 }
 
-/// How one slideshow picture gives way to the next.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+/// How one slideshow picture gives way to the next. The slideshow picks one of the chosen
+/// ones at random for each change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SlideTransition {
-    #[default]
     Crossfade,
-    /// Slow zoom and pan across each picture, crossfading to the next.
-    Zoom,
     Slide,
-    Random,
+    /// Out to black, then in.
+    FadeBlack,
+    /// The old picture grows and fades while the new one settles in.
+    ZoomThrough,
+    /// A soft edge sweeps the new picture in from the left.
+    Wipe,
 }
 
 impl SlideTransition {
-    pub const ALL: [Self; 4] = [Self::Crossfade, Self::Zoom, Self::Slide, Self::Random];
+    pub const ALL: [Self; 5] = [
+        Self::Crossfade,
+        Self::Slide,
+        Self::FadeBlack,
+        Self::ZoomThrough,
+        Self::Wipe,
+    ];
     pub fn label_key(self) -> &'static str {
         match self {
             Self::Crossfade => "transitionCrossfade",
-            Self::Zoom => "transitionZoom",
             Self::Slide => "transitionSlide",
-            Self::Random => "transitionRandom",
+            Self::FadeBlack => "transitionFadeBlack",
+            Self::ZoomThrough => "transitionZoomThrough",
+            Self::Wipe => "transitionWipe",
+        }
+    }
+}
+
+/// How Luma's panels and focus look. Glass is Luma's own design; the others draw flat.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UiStyle {
+    #[default]
+    Glass,
+    /// Solid accent-tinted panels, pill shapes, filled focus that grows a little.
+    Tonal,
+    /// Flat, square corners, bold, a thick frame on focus.
+    Tiles,
+    /// Outlines only.
+    Minimal,
+    /// Black panels, white outlines, yellow focus.
+    Contrast,
+}
+
+impl UiStyle {
+    pub const ALL: [Self; 5] = [
+        Self::Glass,
+        Self::Tonal,
+        Self::Tiles,
+        Self::Minimal,
+        Self::Contrast,
+    ];
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Glass => "uiGlass",
+            Self::Tonal => "uiTonal",
+            Self::Tiles => "uiTiles",
+            Self::Minimal => "uiMinimal",
+            Self::Contrast => "uiContrast",
+        }
+    }
+    pub fn hint_key(self) -> &'static str {
+        match self {
+            Self::Glass => "uiGlassHint",
+            Self::Tonal => "uiTonalHint",
+            Self::Tiles => "uiTilesHint",
+            Self::Minimal => "uiMinimalHint",
+            Self::Contrast => "uiContrastHint",
+        }
+    }
+}
+
+/// Slideshow zoom: how much bigger the picture gets along its path, in percent (0: off).
+pub const SLIDE_ZOOMS: [u8; 6] = [0, 2, 4, 6, 8, 12];
+/// Slideshow pan: the share of the free room the picture moves across, in percent (0: off).
+pub const SLIDE_PANS: [u8; 4] = [0, 30, 60, 100];
+/// Slideshow tilt: the largest turn either way, in tenths of a degree (0: off).
+pub const SLIDE_TILTS: [u8; 5] = [0, 5, 10, 15, 20];
+
+/// Slideshow transition length in seconds.
+pub const SLIDE_FADES: [u8; 7] = [1, 2, 3, 4, 5, 7, 10];
+/// Card glass: extra darkening over the frosted glass, in percent.
+pub const GLASS_FROSTS: [u8; 6] = [0, 15, 30, 45, 60, 75];
+
+/// The next value of a list of choices, from the start after the last.
+pub fn next_choice<T: Copy + PartialEq>(values: &[T], current: T) -> T {
+    values[(values.iter().position(|value| *value == current).map_or(0, |index| index + 1))
+        % values.len()]
+}
+
+/// How fast the slideshow motion runs along its path.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MotionSpeed {
+    Slow,
+    #[default]
+    Medium,
+    Fast,
+}
+
+impl MotionSpeed {
+    pub const ALL: [Self; 3] = [Self::Slow, Self::Medium, Self::Fast];
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Slow => "speedSlow",
+            Self::Medium => "speedMedium",
+            Self::Fast => "speedFast",
         }
     }
     pub fn next(self) -> Self {
         Self::ALL[(Self::ALL.iter().position(|f| *f == self).unwrap_or(0) + 1) % Self::ALL.len()]
+    }
+    /// How fast the slideshow pictures drift, relative to Fast.
+    pub fn rate(self) -> f32 {
+        match self {
+            Self::Slow => 0.5,
+            Self::Medium => 0.75,
+            Self::Fast => 1.,
+        }
     }
 }
 
@@ -776,41 +898,11 @@ impl WebDavSettings {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
-#[serde(default)]
-pub struct HomeAssistantSettings {
-    /// Base URL, e.g. http://homeassistant.local:8123
-    pub url: String,
-    /// Long-lived access token; only stored on the TV.
-    pub token: String,
-}
-
-impl HomeAssistantSettings {
-    pub fn configured(&self) -> bool {
-        !self.url.is_empty() && !self.token.is_empty()
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Deserialize, Serialize)]
-#[serde(default)]
-pub struct HaWidgetSettings {
-    pub enabled: bool,
-    pub position: WidgetPosition,
-    pub entity_id: String,
-}
-
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            extra_crypto: vec![],
-            extra_stocks: vec![],
             extra_weather: vec![],
             weather_style: WeatherStyle::default(),
-            crypto: crate::markets::Settings::default(),
-            stocks: crate::markets::Settings {
-                position: HomeWidget::Stocks.default_position(),
-                ..Default::default()
-            },
             weather_small: false,
             weather_show_location: true,
             weather_show_icon: true,
@@ -822,6 +914,8 @@ impl Default for Preferences {
             smooth_drawer_fade: true,
             app_launch_counts: BTreeMap::new(),
             greeting_position: HomeWidget::Greeting.default_position(),
+            forecast_position: HomeWidget::Forecast.default_position(),
+            notes_position: HomeWidget::Notes.default_position(),
             weather_position: HomeWidget::Weather.default_position(),
             legacy_date_position: None,
             favorites: None,
@@ -834,8 +928,20 @@ impl Default for Preferences {
             ui_sounds: false,
             show_seconds: false,
             show_greeting: true,
+            show_forecast: false,
+            show_notes: false,
+            notes_width: 4,
+            notes_height: 1,
+            greeting_width: 4,
+            greeting_height: 1,
+            forecast_width: 4,
+            forecast_height: 1,
+            notes_all: true,
+            notes_text: 0,
+            phone_link: false,
             greeting_name: String::new(),
             show_date: true,
+            greeting_weather: false,
             date_format: DateFormat::default(),
             input_modes: BTreeMap::new(),
             input_names: BTreeMap::new(),
@@ -857,32 +963,50 @@ impl Default for Preferences {
             shown_backgrounds: vec![],
             widget_shadow: WidgetShadow::default(),
             widget_shadow_strength: ShadowStrength::default(),
+            connect_widgets: true,
+            slideshow_fade: 1,
+            color_emoji: false,
+            seen_version: String::new(),
+            glass_frost: 15,
             gradient_style: DEFAULT_BACKGROUND.into(),
             slideshow_after: 5,
             slideshow_interval: 20,
-            slideshow_transition: SlideTransition::default(),
+            slideshow_transitions: SlideTransition::ALL.to_vec(),
+            slideshow_zoom: 6,
+            slideshow_pan: 60,
+            slideshow_speed: MotionSpeed::default(),
+            slideshow_tilt_tenths: 0,
+            slideshow_notes: true,
+            slideshow_fill: false,
             slideshow_clock: true,
             slideshow_name: false,
             resolution_4k: false,
             nas_pool: 10,
             nas_all_pictures: false,
-            home_assistant: HomeAssistantSettings::default(),
-            ha_widgets: vec![],
             greeting_style: crate::greetings::GreetingStyle::default(),
             weather_day_history: vec![],
             accent: crate::appearance::Accent::default(),
+            ui_style: UiStyle::default(),
         }
     }
 }
 
 impl Preferences {
+    /// How long a slideshow transition takes.
+    pub fn slide_fade(&self) -> f32 {
+        f32::from(self.slideshow_fade.max(1))
+    }
+
+    /// The slideshow pictures move (zoom, pan or tilt), unless motion is reduced.
+    pub fn slideshow_moves(&self) -> bool {
+        !self.reduced_motion
+            && (self.slideshow_zoom > 0 || self.slideshow_pan > 0 || self.slideshow_tilt_tenths > 0)
+    }
+
     pub fn widgets(&self) -> Vec<HomeWidget> {
         HomeWidget::ALL
             .into_iter()
-            .chain((0..self.extra_crypto.len()).map(|i| HomeWidget::ExtraCrypto(i as u8)))
-            .chain((0..self.extra_stocks.len()).map(|i| HomeWidget::ExtraStocks(i as u8)))
             .chain((0..self.extra_weather.len()).map(|i| HomeWidget::ExtraWeather(i as u8)))
-            .chain((1..self.ha_widgets.len()).map(|i| HomeWidget::HomeAssistant(i as u8)))
             .collect()
     }
 
@@ -933,15 +1057,6 @@ impl Preferences {
                 HomeWidget::Weather if self.extra_weather.len() < HOME_GRID_CELLS => {
                     Some(HomeWidget::ExtraWeather(self.extra_weather.len() as u8))
                 }
-                HomeWidget::Crypto if self.extra_crypto.len() < HOME_GRID_CELLS => {
-                    Some(HomeWidget::ExtraCrypto(self.extra_crypto.len() as u8))
-                }
-                HomeWidget::Stocks if self.extra_stocks.len() < HOME_GRID_CELLS => {
-                    Some(HomeWidget::ExtraStocks(self.extra_stocks.len() as u8))
-                }
-                HomeWidget::HomeAssistant(_) if self.ha_widgets.len() < HOME_GRID_CELLS => {
-                    Some(HomeWidget::HomeAssistant(self.ha_widgets.len() as u8))
-                }
                 _ => None,
             })
     }
@@ -950,18 +1065,6 @@ impl Preferences {
         match widget {
             HomeWidget::ExtraWeather(i) if usize::from(i) == self.extra_weather.len() => {
                 self.extra_weather.push(WeatherWidgetSettings::default())
-            }
-            HomeWidget::ExtraCrypto(i) if usize::from(i) == self.extra_crypto.len() => {
-                self.extra_crypto.push(Default::default())
-            }
-            HomeWidget::ExtraStocks(i) if usize::from(i) == self.extra_stocks.len() => {
-                self.extra_stocks.push(Default::default())
-            }
-            HomeWidget::HomeAssistant(i) if usize::from(i) == self.ha_widgets.len() => {
-                self.ha_widgets.push(HaWidgetSettings {
-                    position: HomeWidget::HomeAssistant(0).default_position(),
-                    ..Default::default()
-                })
             }
             _ => {}
         }
@@ -978,14 +1081,17 @@ impl Preferences {
                 widget.span()
             }
         } else {
-            widget.span()
+            let (width, height) = match widget {
+                HomeWidget::Notes => (self.notes_width, self.notes_height),
+                HomeWidget::Greeting => (self.greeting_width, self.greeting_height),
+                HomeWidget::Forecast => (self.forecast_width, self.forecast_height),
+                _ => return widget.span(),
+            };
+            (width.clamp(1, 6), height.clamp(1, 4))
         }
     }
 
     pub fn widget_fits(&self, widget: HomeWidget, position: WidgetPosition) -> bool {
-        if widget.kind() != HomeWidget::Weather {
-            return position.fits(widget);
-        }
         let (w, h) = self.widget_span(widget);
         usize::from(position.column) + usize::from(w) <= HOME_GRID_COLUMNS
             && usize::from(position.row) + usize::from(h) <= HOME_GRID_ROWS
@@ -1041,39 +1147,21 @@ impl Preferences {
     pub fn widget_position(&self, widget: HomeWidget) -> WidgetPosition {
         match widget {
             HomeWidget::Greeting => self.greeting_position,
+            HomeWidget::Forecast => self.forecast_position,
+            HomeWidget::Notes => self.notes_position,
             HomeWidget::Weather => self.weather_position,
-            HomeWidget::Crypto => self.crypto.position,
-            HomeWidget::Stocks => self.stocks.position,
             HomeWidget::ExtraWeather(i) => self.extra_weather[usize::from(i)].position,
-            HomeWidget::ExtraCrypto(i) => self.extra_crypto[usize::from(i)].position,
-            HomeWidget::ExtraStocks(i) => self.extra_stocks[usize::from(i)].position,
-            HomeWidget::HomeAssistant(i) => self
-                .ha_widgets
-                .get(usize::from(i))
-                .map_or(widget.default_position(), |s| s.position),
         }
     }
 
     pub fn has_widget(&self, widget: HomeWidget) -> bool {
         match widget {
             HomeWidget::Greeting => self.show_greeting,
+            HomeWidget::Forecast => self.show_forecast,
+            HomeWidget::Notes => self.show_notes,
             HomeWidget::Weather => self.show_weather,
-            HomeWidget::Crypto => self.crypto.enabled,
-            HomeWidget::Stocks => self.stocks.enabled,
             HomeWidget::ExtraWeather(i) => self
                 .extra_weather
-                .get(usize::from(i))
-                .is_some_and(|s| s.enabled),
-            HomeWidget::ExtraCrypto(i) => self
-                .extra_crypto
-                .get(usize::from(i))
-                .is_some_and(|s| s.enabled),
-            HomeWidget::ExtraStocks(i) => self
-                .extra_stocks
-                .get(usize::from(i))
-                .is_some_and(|s| s.enabled),
-            HomeWidget::HomeAssistant(i) => self
-                .ha_widgets
                 .get(usize::from(i))
                 .is_some_and(|s| s.enabled),
         }
@@ -1099,17 +1187,10 @@ impl Preferences {
     pub fn set_widget_present(&mut self, widget: HomeWidget, present: bool) {
         match widget {
             HomeWidget::Greeting => self.show_greeting = present,
+            HomeWidget::Forecast => self.show_forecast = present,
+            HomeWidget::Notes => self.show_notes = present,
             HomeWidget::Weather => self.show_weather = present,
-            HomeWidget::Crypto => self.crypto.enabled = present,
-            HomeWidget::Stocks => self.stocks.enabled = present,
             HomeWidget::ExtraWeather(i) => self.extra_weather[usize::from(i)].enabled = present,
-            HomeWidget::ExtraCrypto(i) => self.extra_crypto[usize::from(i)].enabled = present,
-            HomeWidget::ExtraStocks(i) => self.extra_stocks[usize::from(i)].enabled = present,
-            HomeWidget::HomeAssistant(i) => {
-                if let Some(config) = self.ha_widgets.get_mut(usize::from(i)) {
-                    config.enabled = present;
-                }
-            }
         }
     }
 
@@ -1140,6 +1221,64 @@ impl Preferences {
                 })
     }
 
+    /// Steps the Notes widget's width (or height) to the next size that fits where it is.
+    /// False when no other size fits beside the other widgets.
+    pub fn step_notes_size(&mut self, width: bool) -> bool {
+        self.step_widget_size(HomeWidget::Notes, width)
+    }
+
+    /// Steps a sizable widget's (Greeting, Forecast, Notes) width or height to the next size
+    /// that fits where it is; false when no other size fits beside the other widgets.
+    pub fn step_widget_size(&mut self, widget: HomeWidget, width: bool) -> bool {
+        let limit = if width { 6 } else { 4 };
+        fn slot(preferences: &mut Preferences, widget: HomeWidget, width: bool) -> Option<&mut u8> {
+            Some(match (widget, width) {
+                (HomeWidget::Notes, true) => &mut preferences.notes_width,
+                (HomeWidget::Notes, false) => &mut preferences.notes_height,
+                (HomeWidget::Greeting, true) => &mut preferences.greeting_width,
+                (HomeWidget::Greeting, false) => &mut preferences.greeting_height,
+                (HomeWidget::Forecast, true) => &mut preferences.forecast_width,
+                (HomeWidget::Forecast, false) => &mut preferences.forecast_height,
+                _ => return None,
+            })
+        }
+        let Some(start) = slot(self, widget, width).map(|value| *value) else {
+            return false;
+        };
+        let shown = self.has_widget(widget);
+        let position = self.widget_position(widget);
+        for step in 1..limit {
+            let value = (start.clamp(1, limit) - 1 + step) % limit + 1;
+            if let Some(size) = slot(self, widget, width) {
+                *size = value;
+            }
+            if !shown || self.can_place_widget(widget, position) {
+                return true;
+            }
+        }
+        if let Some(size) = slot(self, widget, width) {
+            *size = start;
+        }
+        false
+    }
+
+    /// Turns a widget on at its spot, or the first free one; false when Home has no room.
+    pub fn show_widget_anywhere(&mut self, widget: HomeWidget) -> bool {
+        if self.has_widget(widget) {
+            return true;
+        }
+        let preferred = self.widget_position(widget);
+        let Some(position) = std::iter::once(preferred)
+            .chain((0..HOME_GRID_CELLS).filter_map(WidgetPosition::from_cell))
+            .find(|position| self.can_place_widget(widget, *position))
+        else {
+            return false;
+        };
+        self.set_widget_position(widget, position);
+        self.set_widget_present(widget, true);
+        true
+    }
+
     pub fn place_widget(&mut self, widget: HomeWidget, position: WidgetPosition) -> bool {
         if !self.can_place_widget(widget, position) || self.widget_position(widget) == position {
             return false;
@@ -1151,17 +1290,10 @@ impl Preferences {
     fn set_widget_position(&mut self, widget: HomeWidget, position: WidgetPosition) {
         match widget {
             HomeWidget::Greeting => self.greeting_position = position,
+            HomeWidget::Forecast => self.forecast_position = position,
+            HomeWidget::Notes => self.notes_position = position,
             HomeWidget::Weather => self.weather_position = position,
-            HomeWidget::Crypto => self.crypto.position = position,
-            HomeWidget::Stocks => self.stocks.position = position,
             HomeWidget::ExtraWeather(i) => self.extra_weather[usize::from(i)].position = position,
-            HomeWidget::ExtraCrypto(i) => self.extra_crypto[usize::from(i)].position = position,
-            HomeWidget::ExtraStocks(i) => self.extra_stocks[usize::from(i)].position = position,
-            HomeWidget::HomeAssistant(i) => {
-                if let Some(config) = self.ha_widgets.get_mut(usize::from(i)) {
-                    config.position = position;
-                }
-            }
         }
     }
 
@@ -1305,27 +1437,9 @@ impl Preferences {
             }
         }
         self.greeting_name = clean_input_name(&self.greeting_name);
-        self.extra_crypto.truncate(HOME_GRID_CELLS);
-        self.extra_stocks.truncate(HOME_GRID_CELLS);
         self.extra_weather.truncate(HOME_GRID_CELLS);
-        self.ha_widgets.truncate(HOME_GRID_CELLS);
-        for config in &mut self.ha_widgets {
-            if !(1..=255).contains(&config.entity_id.len())
-                || config.entity_id.contains(char::is_whitespace)
-            {
-                config.entity_id.clear();
-            }
-        }
         self.accent.sanitize();
         self.weather_day_history.truncate(14);
-        for config in &mut self.extra_crypto {
-            config.sanitize(HomeWidget::Crypto);
-        }
-        for config in &mut self.extra_stocks {
-            config.sanitize(HomeWidget::Stocks);
-        }
-        self.crypto.sanitize(HomeWidget::Crypto);
-        self.stocks.sanitize(HomeWidget::Stocks);
         // Collapse the previous draft's untouched separate-Date arrangement.
         // Custom Greeting/Weather anchors remain unchanged.
         if self.legacy_date_position.take().is_some()
@@ -1372,6 +1486,30 @@ impl Preferences {
         }
         if !SLIDESHOW_INTERVALS.contains(&self.slideshow_interval) {
             self.slideshow_interval = 20;
+        }
+        if !SLIDE_ZOOMS.contains(&self.slideshow_zoom) {
+            self.slideshow_zoom = 6;
+        }
+        if !SLIDE_FADES.contains(&self.slideshow_fade) {
+            self.slideshow_fade = 1;
+        }
+        if !GLASS_FROSTS.contains(&self.glass_frost) {
+            self.glass_frost = 15;
+        }
+        if !SLIDE_PANS.contains(&self.slideshow_pan) {
+            self.slideshow_pan = 60;
+        }
+        if !SLIDE_TILTS.contains(&self.slideshow_tilt_tenths) {
+            self.slideshow_tilt_tenths = 10;
+        }
+        let mut seen = Vec::new();
+        self.slideshow_transitions.retain(|transition| {
+            let new = !seen.contains(transition);
+            seen.push(*transition);
+            new
+        });
+        if self.slideshow_transitions.is_empty() {
+            self.slideshow_transitions.push(SlideTransition::Crossfade);
         }
         if !GRADIENT_STYLES
             .iter()

@@ -1,4 +1,4 @@
-# Handoff: LumaEast 3.17.2 (branch `dev-3.15`)
+# Handoff: LumaEast 3.18.0 (branch `dev-3.15`)
 
 Personal fork of ecklf/lg-luma. App ID `com.east.luma`, title "LumaEast", installs beside the
 stock Luma. `main` holds the working stage 1 (3.14.0) and the Homebrew feed in `repo/`. This branch
@@ -151,8 +151,24 @@ the ends the plain and shaded pictures are both drawn).
   device was off); Home Chooser deliberately launches nothing then. The stale upstream
   `71-luma-wake` hook (it launched `com.denisefremov.luma`) was removed from the TV by hand.
 
+3.18.0 (in the working tree, not committed, not built as an IPK; 515 tests pass, plus the 2
+Windows-only failures):
+
+- Removed Crypto, Stocks and the Home Assistant widget. System and Appearance use grouped pages
+  (`Group`, `Subpage::Group`); the sidebar wraps; the header clock is hidden in Settings.
+- Favourites bar: last app list cached in `preferences.apps.json`; placeholders match the saved count.
+- Power-on check: no 10 s wait after a full boot. Screen saver hold via the root luna route,
+  logged to `/tmp/luma-screensaver.log` (check it on the TV).
+- Default colour page, slideshow motion/tilt/fill and five random transitions, Appearance › Style
+  (Glass, Tonal, Tiles, Minimal, High contrast), 5-day forecast and Notes widgets, girlfriend
+  greeting (`src/greeting-phrases-love.md`), phone link on port 8737 (`src/phone_link.rs`,
+  `src/web_settings.rs`, `assets/phone-link/`).
+- `tests/smoke.mjs` is not yet updated for the new System/Appearance layout.
+
 ## Still to do
 
+0. Build 3.18.0 (needs WSL + the webOS SDK, or a CI run with the owner's yes), install it over
+   SSH with the owner's OK, then check the screen saver log and the phone link.
 1. Test 3.17.2 on the TV: update through Luma, switch on the power-on check, power off and on
    with the AV receiver off and on (read `/tmp/luma-power-on.log` over SSH).
 2. Test 3.17.1 on the TV: the new Backgrounds page, Refresh NAS after deleting a folder, choosing a

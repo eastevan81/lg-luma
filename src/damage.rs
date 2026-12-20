@@ -229,6 +229,7 @@ pub fn bounds(command: &Draw) -> Option<Rect> {
         | Draw::Image(_, rect, ..)
         | Draw::TintedImage(_, rect, ..)
         | Draw::AppImage(_, rect, ..) => Some(rect.inset(-1.)),
+        Draw::GlassPart(_, area, ..) | Draw::ShapePart(_, area, ..) => Some(area.inset(-1.)),
         Draw::Shadow(rect, _, blur, _) => Some(rect.inset(-blur - 1.)),
         // Glyphs may extend past their layout box: redraw the full width of the line.
         Draw::Text(_, rect, style, ..) => Some(Rect::new(
@@ -237,7 +238,7 @@ pub fn bounds(command: &Draw) -> Option<Rect> {
             1920.,
             rect.h + 2. * style.size,
         )),
-        Draw::Clip(_) | Draw::EdgeFade(_) => None,
+        Draw::Clip(_) | Draw::EdgeFade(_) | Draw::Rotate(_) | Draw::Smooth(_) => None,
     }
 }
 
@@ -283,6 +284,14 @@ fn same(a: &Draw, b: &Draw) -> bool {
             _ => false,
         },
         (Draw::EdgeFade(f1), Draw::EdgeFade(f2)) => f1 == f2,
+        (Draw::Rotate(a1), Draw::Rotate(a2)) => a1 == a2,
+        (Draw::Smooth(s1), Draw::Smooth(s2)) => s1 == s2,
+        (Draw::GlassPart(s1, a1, r1, c1), Draw::GlassPart(s2, a2, r2, c2)) => {
+            rect(s1, s2) && rect(a1, a2) && r1 == r2 && c1 == c2
+        }
+        (Draw::ShapePart(s1, a1, r1, b1, c1), Draw::ShapePart(s2, a2, r2, b2, c2)) => {
+            rect(s1, s2) && rect(a1, a2) && r1 == r2 && b1 == b2 && c1 == c2
+        }
         _ => false,
     }
 }

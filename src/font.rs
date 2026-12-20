@@ -27,6 +27,15 @@ impl Font {
             .map_err(|e| e.to_string())
     }
 
+    /// The colour picture (PNG) a bitmap emoji font stores for this character, at its
+    /// largest size.
+    pub fn color_png(&self, character: char) -> Option<Vec<u8>> {
+        let face = self.face.as_face_ref();
+        let glyph = face.glyph_index(character)?;
+        let image = face.glyph_raster_image(glyph, u16::MAX)?;
+        (image.format == owned_ttf_parser::RasterImageFormat::PNG).then(|| image.data.to_vec())
+    }
+
     pub fn lookup_glyph_index(&self, character: char) -> u16 {
         self.face
             .as_face_ref()

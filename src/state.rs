@@ -34,8 +34,30 @@ pub const SLIDE_INTERVAL_ROW: usize = 51;
 pub const SLIDE_TRANSITION_ROW: usize = 52;
 pub const SLIDE_CLOCK_ROW: usize = 53;
 pub const SLIDE_NAME_ROW: usize = 54;
-/// How long one slideshow picture takes to give way to the next, in seconds.
-pub const SLIDE_FADE: f32 = 1.2;
+pub const SLIDE_MOTION_ROW: usize = 55;
+pub const SLIDE_SPEED_ROW: usize = 56;
+pub const SLIDE_TILT_ROW: usize = 57;
+pub const SLIDE_FILL_ROW: usize = 58;
+pub const SLIDE_PAN_ROW: usize = 63;
+pub const SLIDE_NOTES_ROW: usize = 64;
+/// Widgets › Notes.
+pub const NOTES_WIDTH_ROW: usize = 65;
+pub const NOTES_HEIGHT_ROW: usize = 66;
+pub const NOTES_ALL_ROW: usize = 67;
+pub const NOTES_TEXT_ROW: usize = 68;
+pub const NOTES_LINK_ROW: usize = 69;
+/// Widgets › Greeting and › Forecast: their size.
+pub const GREETING_WIDTH_ROW: usize = 71;
+pub const GREETING_HEIGHT_ROW: usize = 72;
+pub const FORECAST_WIDTH_ROW: usize = 73;
+pub const FORECAST_HEIGHT_ROW: usize = 74;
+pub const FORECAST_WEATHER_ROW: usize = 75;
+pub const CONNECT_WIDGETS_ROW: usize = 76;
+pub const GLASS_FROST_ROW: usize = 77;
+pub const SLIDE_FADE_ROW: usize = 78;
+pub const COLOR_EMOJI_ROW: usize = 79;
+/// Appearance › Style.
+pub const STYLE_ROW: usize = 59;
 
 /// The full-screen slideshow after a while without remote input.
 #[derive(Clone, Debug)]
@@ -46,11 +68,21 @@ pub struct Slideshow {
     pub transition: crate::model::SlideTransition,
     /// Pictures shown so far, so zoom and pan vary their direction.
     pub count: u32,
+    /// Varies the motion paths from one slideshow to the next.
+    pub seed: u64,
 }
 /// The choices for the kept-ready NAS pictures.
 pub const NAS_POOL_SIZES: [u8; 4] = [0, 5, 10, 20];
 /// System rows: phone setup (Home Assistant, NAS) and delete all data.
 pub const PHONE_SETUP_ROW: usize = 40;
+/// System › Phone & web settings.
+pub const PHONE_LINK_ROW: usize = 60;
+pub const PHONE_LINK_SHOW_ROW: usize = 61;
+pub const PHONE_LINK_NEW_ROW: usize = 62;
+/// System › Phone & web: a key for Home Assistant notes.
+pub const HOME_ASSISTANT_ROW: usize = 70;
+/// How long a Home Assistant alert shows large.
+pub const ALERT_TIME: Duration = Duration::from_secs(15);
 pub const RESET_ROW: usize = 41;
 pub const SETTINGS_ORDER: [usize; SECTION_COUNT] = [
     0,
@@ -62,6 +94,8 @@ pub const SETTINGS_ORDER: [usize; SECTION_COUNT] = [
     APPEARANCE_SECTION,
 ];
 pub const SETTINGS_BOTTOM_PADDING: f32 = 64.;
+/// Tiles per row on the Default colour page.
+pub const COLOUR_COLUMNS: usize = 4;
 pub const SETTINGS_LIST_BOTTOM_PADDING: f32 = 48.;
 /// System row registering Luma as a TV input (luma-helper tv-input). Rows up to 16 are taken
 /// (14 drawer app names, 15 drawer style, 16 attributions); 17 is reserved for web access.
@@ -117,8 +151,10 @@ pub enum Page {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub enum Target {
-    MarketSymbol(HomeWidget),
-    MarketCurrency,
+    /// A row in System or Appearance that opens one of its grouped pages.
+    Group(Group),
+    /// A tile on the Default colour page: an index into GRADIENT_STYLES.
+    Colour(usize),
     Nav(usize),
     InputsMenu,
     SettingsMenu,
@@ -148,6 +184,7 @@ pub enum Target {
     RemoveWidget(HomeWidget),
     MoveWidget(HomeWidget),
     DateToggle,
+    GreetingWeather,
     GreetingName,
     GreetingNameReset,
     GreetingStyle,
@@ -183,6 +220,8 @@ pub enum Target {
     WeatherShowIcon,
     WeatherIcons,
     Attributions,
+    /// A note from the phone, in the order Home shows them; OK deletes it.
+    Note(usize),
     AttributionText,
     WeatherQuery,
     WeatherSearch,
@@ -269,6 +308,8 @@ pub enum Overlay {
     WallpaperUpload,
     TileEditor,
     PhoneSetup,
+    /// The saved phone link as a QR code.
+    PhoneLink,
     /// Confirmation before Settings › System › Delete all data.
     ResetData,
     BackgroundOptions {
@@ -288,9 +329,59 @@ pub enum Overlay {
     },
 }
 
+/// The grouped pages of Settings › System and Settings › Appearance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub enum Group {
+    TvIntegration,
+    Maintenance,
+    About,
+    Accent,
+    WidgetLook,
+    Slideshow,
+    Display,
+    Phone,
+}
+
+impl Group {
+    pub const SYSTEM: [Self; 4] = [Self::TvIntegration, Self::Phone, Self::Maintenance, Self::About];
+    pub const APPEARANCE: [Self; 4] = [Self::Accent, Self::WidgetLook, Self::Slideshow, Self::Display];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::TvIntegration => "tvIntegration",
+            Self::Maintenance => "maintenance",
+            Self::About => "about",
+            Self::Accent => "accentColour",
+            Self::WidgetLook => "widgetLook",
+            Self::Slideshow => "slideshowGroup",
+            Self::Display => "display",
+            Self::Phone => "phoneWeb",
+        }
+    }
+
+    pub fn section(self) -> usize {
+        if Self::SYSTEM.contains(&self) {
+            SYSTEM_SECTION
+        } else {
+            APPEARANCE_SECTION
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum Subpage {
-    Market(HomeWidget),
+    /// One grouped page of System or Appearance.
+    Group(Group),
+    /// Backgrounds › Default colour. Holds the colour to restore when left with Back.
+    Colour(String),
+    /// Appearance › Slideshow › Transitions: several can be chosen.
+    Transitions,
+    /// Widgets › Notes: size, how many, text size and the notes themselves.
+    Notes,
+    /// Widgets › Forecast: its size and the way to the weather settings it follows.
+    Forecast,
+    /// Appearance › Style, previewed while moving. Holds the style to restore with Back.
+    Style(crate::model::UiStyle),
     WidgetPosition(HomeWidget),
     Greeting,
     GreetingStyle,
@@ -302,8 +393,6 @@ pub enum Subpage {
     TimeFormat,
     Input(String),
     InputIcons(String),
-    /// Entity picker of a Home Assistant widget.
-    HaEntity(HomeWidget),
     /// Settings › Backgrounds › NAS pictures, showing this folder ("" is the start folder).
     Nas(String),
     WeatherLocation,
@@ -322,7 +411,6 @@ pub enum Subpage {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub enum TextField {
     GreetingName,
-    Market(HomeWidget),
     Apps,
     Location,
     InputName,
@@ -385,7 +473,6 @@ pub struct State {
     pub widget_position_cell: usize,
     pub active_weather: HomeWidget,
     pub extra_weather: Vec<weather::Weather>,
-    pub markets: crate::markets::Markets,
     pub page: Page,
     pub focus: Target,
     pub inventory: Inventory,
@@ -458,8 +545,23 @@ pub struct State {
     pub slideshow: Option<Slideshow>,
     /// The last remote, pointer or keyboard input.
     pub idle_since: Instant,
-    pub ha: crate::home_assistant::HaState,
     pub phone_setup: Option<Result<crate::companion::Session, String>>,
+    /// Notes and own lines from the phone link.
+    pub phone: crate::phone_link::PhoneData,
+    /// The phone link's address while it is on.
+    pub phone_link: Option<Result<crate::companion::Session, String>>,
+    /// Notes changed here: save and show them to the page.
+    pub phone_changed: bool,
+    /// New link was chosen: make a new token.
+    pub phone_new_link: bool,
+    /// Home Assistant on or off was chosen: the main loop makes or removes its key.
+    pub home_assistant_toggle: bool,
+    /// A Home Assistant alert, shown large for a moment (also over the slideshow).
+    pub alert: Option<(String, Instant)>,
+    /// What changed since the version last seen: (version, lines), newest first. OK closes.
+    pub patch_notes: Option<Vec<(String, Vec<String>)>>,
+    /// The phone's greeting lines changed: the greeting engine reads them again.
+    pub greetings_edited: bool,
     /// Effects for workers the generic effect handler does not own (NAS, reset).
     pub deferred: Vec<Effect>,
     pub keyboard_field: TextField,
@@ -539,10 +641,16 @@ impl State {
             nas_refreshing: false,
             slideshow: None,
             idle_since: Instant::now(),
-            ha: crate::home_assistant::HaState::default(),
             phone_setup: None,
+            phone: Default::default(),
+            phone_link: None,
+            phone_changed: false,
+            phone_new_link: false,
+            home_assistant_toggle: false,
+            alert: None,
+            patch_notes: None,
+            greetings_edited: true,
             deferred: vec![],
-            markets: crate::markets::Markets::default(),
             active_weather: HomeWidget::Weather,
             widget_position_cell: 0,
             extra_weather: (0..HOME_GRID_CELLS)
@@ -693,6 +801,10 @@ impl State {
         {
             self.dirty = true;
         }
+        // Slideshow zoom, pan and tilt move on every frame, not only during the transition.
+        if self.slideshow.is_some() && self.preferences.slideshow_moves() {
+            self.dirty = true;
+        }
         if let Some((_, start)) = &self.previous_background {
             self.dirty = true;
             if self.preferences.reduced_motion
@@ -709,6 +821,40 @@ impl State {
             self.notice = None;
             self.dirty = true;
         }
+        if let Some((_, start)) = &self.alert {
+            // Fades in and out: redraw while it shows.
+            self.dirty = true;
+            if start.elapsed() > ALERT_TIME {
+                self.alert = None;
+            }
+        }
+    }
+
+    /// After an update, what changed since the version last seen. A fresh install, with no
+    /// earlier preferences, starts without them.
+    pub fn check_patch_notes(&mut self, fresh_install: bool) {
+        let current = env!("CARGO_PKG_VERSION");
+        if self.preferences.seen_version == current {
+            return;
+        }
+        let notes = if fresh_install {
+            Vec::new()
+        } else {
+            patch_notes_since(&self.preferences.seen_version, current, self.preferences.language.code())
+        };
+        if notes.is_empty() {
+            self.preferences.seen_version = current.to_owned();
+        } else {
+            self.patch_notes = Some(notes);
+            self.dirty = true;
+        }
+    }
+
+    fn close_patch_notes(&mut self) -> Vec<Effect> {
+        self.patch_notes = None;
+        self.preferences.seen_version = env!("CARGO_PKG_VERSION").to_owned();
+        self.dirty = true;
+        vec![Effect::Save]
     }
 
     pub fn input_status_active(&self, id: &str) -> bool {
@@ -778,10 +924,7 @@ impl State {
             || self.previous_background.is_some()
             || self.panel_started.is_some()
             || self.scroll_shown.is_some()
-            || self.slideshow.as_ref().is_some_and(|show| {
-                show.transition == crate::model::SlideTransition::Zoom
-                    && !self.preferences.reduced_motion
-            })
+            || (self.slideshow.is_some() && self.preferences.slideshow_moves())
             || (!self.preferences.reduced_motion
                 && self
                     .notice
@@ -794,7 +937,12 @@ impl State {
     pub fn companion_open(&self) -> bool {
         matches!(
             self.overlay,
-            Some(Overlay::WallpaperUpload | Overlay::TileEditor | Overlay::PhoneSetup)
+            Some(
+                Overlay::WallpaperUpload
+                    | Overlay::TileEditor
+                    | Overlay::PhoneSetup
+                    | Overlay::PhoneLink
+            )
         )
     }
 
@@ -1194,6 +1342,17 @@ impl State {
         }
     }
 
+    /// The saved app list from the last run, shown until the TV's own list arrives.
+    /// Loading stays on, so nothing treats the list as final.
+    pub fn show_cached_apps(&mut self, apps: Vec<App>) {
+        if apps.is_empty() || !self.inventory.apps.is_empty() {
+            return;
+        }
+        self.inventory.apps = apps;
+        self.sync_custom_tiles();
+        self.dirty = true;
+    }
+
     pub fn set_inventory(&mut self, next: Inventory, warning: Option<String>) {
         self.inventory.apps = next.apps;
         self.sync_custom_tiles();
@@ -1554,6 +1713,7 @@ impl State {
             changed: Instant::now(),
             transition: self.slide_transition(),
             count: 0,
+            seed: crate::wallpaper_cycle::random_u64(),
         });
         self.pressed = None;
         self.dirty = true;
@@ -1580,15 +1740,21 @@ impl State {
             && self.previous_background.is_none()
     }
 
+    /// One of the chosen transitions, at random.
     fn slide_transition(&self) -> crate::model::SlideTransition {
-        use crate::model::SlideTransition;
-        match self.preferences.slideshow_transition {
-            SlideTransition::Random => [
-                SlideTransition::Crossfade,
-                SlideTransition::Zoom,
-                SlideTransition::Slide,
-            ][(crate::wallpaper_cycle::random_u64() % 3) as usize],
-            other => other,
+        let chosen = &self.preferences.slideshow_transitions;
+        if chosen.is_empty() {
+            return crate::model::SlideTransition::Crossfade;
+        }
+        chosen[(crate::wallpaper_cycle::random_u64() % chosen.len() as u64) as usize]
+    }
+
+    /// The fit for NAS pictures: Fill while the slideshow runs with Fill screen on.
+    pub fn picture_fit(&self) -> crate::model::WallpaperFit {
+        if self.slideshow.is_some() && self.preferences.slideshow_fill {
+            crate::model::WallpaperFit::Fill
+        } else {
+            self.preferences.wallpaper_fit
         }
     }
 
@@ -1599,7 +1765,7 @@ impl State {
             show.changed = Instant::now();
             show.count += 1;
             show.transition = transition;
-            self.background_fade = SLIDE_FADE;
+            self.background_fade = self.preferences.slide_fade();
         }
     }
 
@@ -1796,17 +1962,18 @@ impl State {
     }
 
     /// The Backgrounds page's rows, top to bottom.
-    pub fn background_rows() -> [Target; 9] {
+    pub fn background_rows() -> [Target; 10] {
         [
             Target::WallpaperSource,
-            Target::NasBrowse,
-            Target::NasRefresh,
             Target::WallpaperFit,
-            Target::UploadWallpaper,
             Target::WallpaperCycle,
             Target::NextWallpaper,
             Target::WallpaperGradient,
             Target::BackgroundColour,
+            Target::NasBrowse,
+            Target::NasRefresh,
+            Target::Setting(NAS_POOL_ROW),
+            Target::UploadWallpaper,
         ]
     }
 
@@ -1819,22 +1986,6 @@ impl State {
     }
 
     /// Moves the default colour one style on (or back), without wrapping.
-    fn step_colour(&mut self, forward: bool) -> Vec<Effect> {
-        let styles = crate::model::GRADIENT_STYLES;
-        let index = self.colour_index();
-        let next = if forward {
-            (index + 1).min(styles.len() - 1)
-        } else {
-            index.saturating_sub(1)
-        };
-        if next == index {
-            return vec![];
-        }
-        self.preferences.gradient_style = styles[next].0.to_owned();
-        self.dirty = true;
-        vec![Effect::Save]
-    }
-
     /// A new NAS listing. A full scan also forgets chosen folders and pictures that are gone;
     /// after Refresh NAS a new picture is shown, which also refills the kept ones.
     pub fn nas_listed(&mut self, result: Result<crate::webdav::Catalog, String>) {
@@ -2015,7 +2166,7 @@ impl State {
                 .map_or(Target::Sidebar(APPS_SECTION), |app| {
                     Target::App(app.id.clone())
                 }),
-            APPEARANCE_SECTION => Target::Accent(self.preferences.accent.swatch()),
+            APPEARANCE_SECTION => Target::Setting(STYLE_ROW),
             SYSTEM_SECTION if self.available_update.is_some() => Target::InstallUpdate,
             SYSTEM_SECTION => Target::CheckUpdates,
             _ => Target::Setting(1),
@@ -2029,8 +2180,12 @@ impl State {
         self.panel_started = None;
         self.pointer = false;
         self.focus = match self.subpage.take() {
-            Some(Subpage::Market(kind)) => {
-                Target::WidgetCell(self.preferences.widget_position(kind).cell())
+            Some(Subpage::Group(group)) => Target::Group(group),
+            Some(Subpage::Colour(original)) => {
+                if self.preferences.gradient_style != original {
+                    self.preferences.gradient_style = original;
+                }
+                Target::BackgroundColour
             }
             Some(Subpage::WidgetPosition(widget)) => {
                 Target::WidgetCell(self.preferences.widget_position(widget).cell())
@@ -2038,8 +2193,9 @@ impl State {
             Some(Subpage::Greeting) => {
                 Target::WidgetCell(self.preferences.greeting_position.cell())
             }
-            Some(Subpage::HaEntity(widget)) => {
-                Target::WidgetCell(self.preferences.widget_position(widget).cell())
+            Some(Subpage::Notes) => Target::WidgetCell(self.preferences.notes_position.cell()),
+            Some(Subpage::Forecast) => {
+                Target::WidgetCell(self.preferences.forecast_position.cell())
             }
             Some(Subpage::DateFormat) => {
                 self.subpage = Some(Subpage::Greeting);
@@ -2086,9 +2242,23 @@ impl State {
                 self.subpage = Some(Subpage::WeatherStyle);
                 Target::WeatherIcons
             }
-            Some(Subpage::Attributions) => Target::Attributions,
+            Some(Subpage::Attributions) => {
+                self.subpage = Some(Subpage::Group(Group::About));
+                Target::Attributions
+            }
             Some(Subpage::Language) => Target::Setting(4),
-            Some(Subpage::TextRendering) => Target::Setting(7),
+            Some(Subpage::TextRendering) => {
+                self.subpage = Some(Subpage::Group(Group::Display));
+                Target::Setting(7)
+            }
+            Some(Subpage::Transitions) => {
+                self.subpage = Some(Subpage::Group(Group::Slideshow));
+                Target::Setting(SLIDE_TRANSITION_ROW)
+            }
+            Some(Subpage::Style(original)) => {
+                self.preferences.ui_style = original;
+                Target::Setting(STYLE_ROW)
+            }
             Some(Subpage::AppSorting) => {
                 self.subpage = Some(Subpage::AppDrawer);
                 Target::Setting(10)
@@ -2106,7 +2276,40 @@ impl State {
         self.dirty = true;
     }
 
+    /// Remote navigation. Inside Settings the header clock is hidden, so no move may land on it:
+    /// a move that would stays where it was.
     pub fn direction(&mut self, direction: Direction, controls: &[Control]) -> Vec<Effect> {
+        if self.patch_notes.is_some() {
+            return vec![];
+        }
+        let before = (self.focus.clone(), self.section, self.subpage.clone(), self.scroll);
+        let effects = self.direction_inner(direction, controls);
+        // The Style page previews the focused style.
+        if let (Some(Subpage::Style(_)), Target::Choice(index)) = (&self.subpage, &self.focus)
+            && let Some(style) = crate::model::UiStyle::ALL.get(*index)
+            && self.preferences.ui_style != *style
+        {
+            self.preferences.ui_style = *style;
+            self.dirty = true;
+        }
+        // The Default colour page previews the focused colour on the background.
+        if let (Some(Subpage::Colour(_)), Target::Colour(index)) = (&self.subpage, &self.focus)
+            && let Some((id, _)) = crate::model::GRADIENT_STYLES.get(*index)
+            && self.preferences.gradient_style != *id
+        {
+            self.preferences.gradient_style = (*id).to_owned();
+            self.dirty = true;
+        }
+        if self.page == Page::Settings
+            && self.overlay.is_none()
+            && self.focus == Target::SettingsMenu
+        {
+            (self.focus, self.section, self.subpage, self.scroll) = before;
+        }
+        effects
+    }
+
+    fn direction_inner(&mut self, direction: Direction, controls: &[Control]) -> Vec<Effect> {
         self.pointer = false;
         self.dirty = true;
         if self.recents_open() {
@@ -2439,12 +2642,11 @@ impl State {
                 }
             }
             let setting_rows: Option<&[Target]> = match self.subpage {
-                Some(Subpage::Market(kind)) if kind.kind() == HomeWidget::Crypto => {
-                    Some(&[Target::MarketSymbol(kind), Target::MarketCurrency])
-                }
-                Some(Subpage::Market(kind)) => Some(&[Target::MarketSymbol(kind)]),
                 Some(Subpage::Greeting) => Some(&[
+                    Target::Setting(GREETING_WIDTH_ROW),
+                    Target::Setting(GREETING_HEIGHT_ROW),
                     Target::GreetingStyle,
+                    Target::GreetingWeather,
                     Target::DateToggle,
                     Target::DateFormat,
                     Target::GreetingName,
@@ -2495,7 +2697,6 @@ impl State {
                                 | Target::WeatherTemperature
                                 | Target::WeatherStyle
                                 | Target::WeatherIcons
-                                | Target::MarketSymbol(_)
                                 | Target::MoveWidget(_)
                         ) =>
                     {
@@ -2521,8 +2722,9 @@ impl State {
                     Some(Subpage::Language) => Language::ALL.len(),
                     Some(Subpage::DateFormat) => crate::model::DateFormat::ALL.len(),
                     Some(Subpage::GreetingStyle) => crate::greetings::GreetingStyle::ALL.len(),
+                    Some(Subpage::Transitions) => crate::model::SlideTransition::ALL.len(),
+                    Some(Subpage::Style(_)) => crate::model::UiStyle::ALL.len(),
                     Some(Subpage::Input(_)) => 4,
-                    Some(Subpage::HaEntity(_)) => self.ha.entities.len().max(1),
                     _ => 3,
                 };
                 match direction {
@@ -2588,11 +2790,9 @@ impl State {
                         self.focus(entry, controls);
                     }
                     Direction::Up => self.focus(
-                        if position == 0 {
-                            Target::SettingsMenu
-                        } else {
-                            Target::Sidebar(SETTINGS_ORDER[position - 1])
-                        },
+                        Target::Sidebar(
+                            SETTINGS_ORDER[(position + SECTION_COUNT - 1) % SECTION_COUNT],
+                        ),
                         controls,
                     ),
                     Direction::Down => self.focus(
@@ -2624,6 +2824,7 @@ impl State {
             if matches!(
                 self.focus,
                 Target::Setting(0 | 1 | 4 | 7 | 10 | 13 | 15)
+                    | Target::Group(_)
                     | Target::Widget(_)
                     | Target::MoveWidget(_)
                     | Target::InputMode(_)
@@ -2634,6 +2835,22 @@ impl State {
             ) && matches!(direction, Direction::Right)
             {
                 return self.activate();
+            }
+            if let (Some(Subpage::Colour(_)), Target::Colour(index)) = (&self.subpage, &self.focus)
+                && matches!(direction, Direction::Left)
+                && index % COLOUR_COLUMNS == 0
+            {
+                self.close_subpage();
+                return vec![];
+            }
+            if let Some(Subpage::Group(_)) = self.subpage
+                && matches!(direction, Direction::Left)
+                && !matches!(self.focus, Target::Sidebar(_))
+                && !matches!(self.focus, Target::Accent(index)
+                    if index != 0 && index != crate::appearance::SOLIDS.len() + 1)
+            {
+                self.close_subpage();
+                return vec![];
             }
             if self.subpage == Some(Subpage::AppDrawer)
                 && matches!(self.focus, Target::Setting(_))
@@ -2824,13 +3041,7 @@ impl State {
                             }
                         }
                         Direction::Right if self.focus == Target::BackgroundColour => {
-                            return self.step_colour(true);
-                        }
-                        Direction::Left
-                            if self.focus == Target::BackgroundColour
-                                && self.colour_index() > 0 =>
-                        {
-                            return self.step_colour(false);
+                            return self.activate();
                         }
                         Direction::Left => self.focus(Target::Sidebar(1), controls),
                         Direction::Right if self.focus == Target::NasBrowse => {
@@ -2847,7 +3058,7 @@ impl State {
                         Direction::Right if index + 1 < gallery.len() => {
                             Some(gallery[index + 1].clone())
                         }
-                        Direction::Up if index < 3 => Some(Target::BackgroundColour),
+                        Direction::Up if index < 3 => Some(Target::UploadWallpaper),
                         Direction::Up => Some(gallery[index - 3].clone()),
                         Direction::Down if (index / 3 + 1) * 3 < gallery.len() => {
                             Some(gallery[(index + 3).min(gallery.len() - 1)].clone())
@@ -3154,7 +3365,7 @@ impl State {
             }
             if matches!(
                 self.keyboard_field,
-                TextField::InputName | TextField::GreetingName | TextField::Market(_)
+                TextField::InputName | TextField::GreetingName
             ) {
                 let length = self.input_name.chars().count();
                 self.input_name.extend(
@@ -3183,7 +3394,7 @@ impl State {
                 self.weather.edit(query);
             } else if matches!(
                 self.keyboard_field,
-                TextField::InputName | TextField::GreetingName | TextField::Market(_)
+                TextField::InputName | TextField::GreetingName
             ) {
                 self.input_name.pop();
             } else {
@@ -3218,22 +3429,6 @@ impl State {
             if !name.is_empty() && self.preferences.greeting_name != name {
                 self.preferences.greeting_name = name;
                 return vec![Effect::Save];
-            }
-            return vec![];
-        }
-        if let TextField::Market(kind) = self.keyboard_field {
-            let draft = std::mem::take(&mut self.input_name);
-            if draft.trim().is_empty() {
-                return vec![];
-            }
-            if let Some(symbol) = crate::markets::normalize_symbol(kind, &draft) {
-                let config = crate::markets::settings_mut(&mut self.preferences, kind);
-                if config.symbol != symbol {
-                    config.symbol = symbol;
-                    return vec![Effect::Save];
-                }
-            } else {
-                self.notify(self.preferences.language.t("invalidMarketSymbol"));
             }
             return vec![];
         }
@@ -3335,7 +3530,7 @@ impl State {
             self.weather.edit(query);
         } else if matches!(
             self.keyboard_field,
-            TextField::InputName | TextField::GreetingName | TextField::Market(_)
+            TextField::InputName | TextField::GreetingName
         ) {
             self.input_name = query;
         } else {
@@ -3350,7 +3545,6 @@ impl State {
             TextField::Location => &self.weather.query,
             TextField::InputName => &self.input_name,
             TextField::GreetingName => &self.input_name,
-            TextField::Market(_) => &self.input_name,
             TextField::Apps => &self.query,
         }
     }
@@ -3358,7 +3552,7 @@ impl State {
         self.keyboard_field = field;
         if matches!(
             field,
-            TextField::InputName | TextField::GreetingName | TextField::Market(_)
+            TextField::InputName | TextField::GreetingName
         ) {
             // The TV keyboard starts empty, so a new name replaces the old one.
             self.input_name.clear();
@@ -3373,7 +3567,6 @@ impl State {
                 TextField::Location => Target::WeatherQuery,
                 TextField::InputName => Target::InputRename,
                 TextField::GreetingName => Target::GreetingName,
-                TextField::Market(kind) => Target::MarketSymbol(kind),
                 TextField::Apps => Target::Search,
             };
             self.panel_started = None;
@@ -3402,12 +3595,14 @@ impl State {
             TextField::Location => Target::WeatherSearch,
             TextField::InputName => Target::InputRename,
             TextField::GreetingName => Target::GreetingName,
-            TextField::Market(kind) => Target::MarketSymbol(kind),
             TextField::Apps => Target::Search,
         }
     }
 
     pub fn activate(&mut self) -> Vec<Effect> {
+        if self.patch_notes.is_some() {
+            return self.close_patch_notes();
+        }
         if self.recents_open() {
             use crate::recents::Command;
             return match self.focus.clone() {
@@ -3494,11 +3689,20 @@ impl State {
                 return vec![Effect::NasCheck];
             }
             Target::BackgroundColour => {
-                let styles = crate::model::GRADIENT_STYLES;
-                self.preferences.gradient_style = styles[(self.colour_index() + 1) % styles.len()]
-                    .0
-                    .to_owned();
-                self.dirty = true;
+                self.subpage = Some(Subpage::Colour(self.preferences.gradient_style.clone()));
+                self.focus = Target::Colour(self.colour_index());
+                self.scroll = 0.;
+                self.panel_started = (!self.preferences.reduced_motion).then(Instant::now);
+                return vec![];
+            }
+            Target::Colour(index) => {
+                let Some((id, _)) = crate::model::GRADIENT_STYLES.get(index) else {
+                    return vec![];
+                };
+                // Keep it: closing restores the colour the page holds, now this one.
+                self.preferences.gradient_style = (*id).to_owned();
+                self.subpage = Some(Subpage::Colour((*id).to_owned()));
+                self.close_subpage();
                 return vec![Effect::Save];
             }
             Target::Cached(index) => {
@@ -3604,24 +3808,6 @@ impl State {
             Target::Search => {
                 self.open_keyboard(TextField::Apps);
             }
-            Target::MarketSymbol(kind) => self.open_keyboard(TextField::Market(kind)),
-            Target::MarketCurrency => {
-                let kind = if let Some(Subpage::Market(kind)) = self.subpage {
-                    kind
-                } else {
-                    HomeWidget::Crypto
-                };
-                let currencies = crate::markets::CURRENCIES;
-                let current = currencies
-                    .iter()
-                    .position(|currency| {
-                        *currency == crate::markets::settings(&self.preferences, kind).currency
-                    })
-                    .unwrap_or(0);
-                crate::markets::settings_mut(&mut self.preferences, kind).currency =
-                    currencies[(current + 1) % currencies.len()].into();
-                return vec![Effect::Save];
-            }
             Target::WeatherConfigure => {
                 self.active_weather = HomeWidget::Weather;
                 self.open(2);
@@ -3695,6 +3881,38 @@ impl State {
                 self.scroll = 0.;
                 self.panel_started = (!self.preferences.reduced_motion).then(Instant::now);
             }
+            Target::Group(group) => {
+                self.section = group.section();
+                self.subpage = Some(Subpage::Group(group));
+                self.focus = match group {
+                    Group::TvIntegration => Target::Setting(TV_INPUT_ROW),
+                    Group::Maintenance => Target::Setting(3),
+                    Group::About => Target::Attributions,
+                    Group::Accent => Target::Accent(self.preferences.accent.swatch()),
+                    Group::WidgetLook => Target::Setting(WIDGET_SHADOW_ROW),
+                    Group::Slideshow => Target::Setting(SLIDESHOW_ROW),
+                    Group::Display => Target::Setting(RESOLUTION_ROW),
+                    Group::Phone => Target::Setting(PHONE_LINK_ROW),
+                };
+                self.scroll = 0.;
+                self.panel_started = (!self.preferences.reduced_motion).then(Instant::now);
+                return vec![];
+            }
+            Target::Note(index) => {
+                let id = self.phone.shown().get(index).map(|note| note.id);
+                if let Some(id) = id {
+                    self.phone.notes.retain(|note| note.id != id);
+                    self.phone_changed = true;
+                    let left = self.phone.notes.len();
+                    self.focus = if left == 0 {
+                        Target::Setting(NOTES_LINK_ROW)
+                    } else {
+                        Target::Note(index.min(left - 1))
+                    };
+                    self.notify(self.preferences.language.t("noteDeleted"));
+                }
+                return vec![];
+            }
             Target::Attributions => {
                 self.subpage = Some(Subpage::Attributions);
                 self.focus = Target::AttributionText;
@@ -3703,6 +3921,10 @@ impl State {
             }
             Target::AttributionText => {}
             Target::WeatherQuery => self.open_keyboard(TextField::Location),
+            Target::GreetingWeather => {
+                self.preferences.greeting_weather = !self.preferences.greeting_weather;
+                return vec![Effect::Save];
+            }
             Target::DateToggle => {
                 self.preferences.show_date = !self.preferences.show_date;
                 return vec![Effect::Save];
@@ -3830,35 +4052,28 @@ impl State {
                 if widget.kind() == HomeWidget::Weather {
                     self.active_weather = widget;
                 }
+                if widget == HomeWidget::Forecast {
+                    // The forecast follows the main weather widget's location and unit.
+                    self.active_weather = HomeWidget::Weather;
+                }
+                if matches!(widget, HomeWidget::Notes | HomeWidget::Forecast) {
+                    (self.subpage, self.focus) = if widget == HomeWidget::Notes {
+                        (Some(Subpage::Notes), Target::Setting(NOTES_WIDTH_ROW))
+                    } else {
+                        (Some(Subpage::Forecast), Target::Setting(FORECAST_WIDTH_ROW))
+                    };
+                    self.scroll = 0.;
+                    self.panel_started = None;
+                    return vec![];
+                }
                 self.subpage = Some(match widget.kind() {
                     HomeWidget::Greeting => Subpage::Greeting,
-                    HomeWidget::Weather => Subpage::Weather,
-                    HomeWidget::Crypto | HomeWidget::Stocks => Subpage::Market(widget),
-                    HomeWidget::HomeAssistant(_) => Subpage::HaEntity(widget),
+                    HomeWidget::Weather | HomeWidget::Forecast => Subpage::Weather,
                     _ => unreachable!(),
                 });
                 self.focus = match widget.kind() {
-                    HomeWidget::HomeAssistant(_) => {
-                        let current = match widget {
-                            HomeWidget::HomeAssistant(i) => self
-                                .preferences
-                                .ha_widgets
-                                .get(usize::from(i))
-                                .map(|config| config.entity_id.clone())
-                                .unwrap_or_default(),
-                            _ => String::new(),
-                        };
-                        Target::Choice(
-                            self.ha
-                                .sorted()
-                                .iter()
-                                .position(|entity| entity.id == current)
-                                .unwrap_or(0),
-                        )
-                    }
-                    HomeWidget::Greeting => Target::GreetingStyle,
-                    HomeWidget::Weather => Target::WeatherLocation,
-                    HomeWidget::Crypto | HomeWidget::Stocks => Target::MarketSymbol(widget),
+                    HomeWidget::Greeting => Target::Setting(GREETING_WIDTH_ROW),
+                    HomeWidget::Weather | HomeWidget::Forecast => Target::WeatherLocation,
                     _ => unreachable!(),
                 };
                 self.scroll = 0.;
@@ -4013,6 +4228,33 @@ impl State {
             }
             Target::Setting(index) => {
                 match index {
+                    PHONE_LINK_ROW => {
+                        self.preferences.phone_link = !self.preferences.phone_link;
+                        return vec![Effect::Save];
+                    }
+                    PHONE_LINK_SHOW_ROW => {
+                        self.overlay = Some(Overlay::PhoneLink);
+                        self.focus = Target::CloseDialog;
+                        self.pressed = None;
+                        if !self.preferences.phone_link {
+                            self.preferences.phone_link = true;
+                            return vec![Effect::Save];
+                        }
+                        return vec![];
+                    }
+                    HOME_ASSISTANT_ROW => {
+                        self.home_assistant_toggle = true;
+                        if self.phone.home_assistant.is_empty() && !self.preferences.phone_link {
+                            self.preferences.phone_link = true;
+                            return vec![Effect::Save];
+                        }
+                        return vec![];
+                    }
+                    PHONE_LINK_NEW_ROW => {
+                        self.phone_new_link = true;
+                        self.preferences.phone_link = true;
+                        return vec![Effect::Save];
+                    }
                     PHONE_SETUP_ROW => {
                         self.phone_setup = None;
                         self.overlay = Some(Overlay::PhoneSetup);
@@ -4038,6 +4280,15 @@ impl State {
                     }
                     WIDGET_SHADOW_ROW => {
                         self.preferences.widget_shadow = self.preferences.widget_shadow.next()
+                    }
+                    CONNECT_WIDGETS_ROW => {
+                        self.preferences.connect_widgets = !self.preferences.connect_widgets
+                    }
+                    GLASS_FROST_ROW => {
+                        self.preferences.glass_frost = crate::model::next_choice(
+                            &crate::model::GLASS_FROSTS,
+                            self.preferences.glass_frost,
+                        )
                     }
                     SHADOW_STRENGTH_ROW => {
                         if !self.preferences.widget_shadow.has_strength() {
@@ -4066,8 +4317,97 @@ impl State {
                         self.preferences.slideshow_interval = all[index];
                     }
                     SLIDE_TRANSITION_ROW => {
-                        self.preferences.slideshow_transition =
-                            self.preferences.slideshow_transition.next()
+                        self.subpage = Some(Subpage::Transitions);
+                        self.focus = Target::Choice(0);
+                        self.scroll = 0.;
+                        self.panel_started = (!self.preferences.reduced_motion).then(Instant::now);
+                        return vec![];
+                    }
+                    STYLE_ROW => {
+                        let current = self.preferences.ui_style;
+                        self.subpage = Some(Subpage::Style(current));
+                        self.focus = Target::Choice(
+                            crate::model::UiStyle::ALL
+                                .iter()
+                                .position(|style| *style == current)
+                                .unwrap_or(0),
+                        );
+                        self.scroll = 0.;
+                        self.panel_started = (!self.preferences.reduced_motion).then(Instant::now);
+                        return vec![];
+                    }
+                    SLIDE_MOTION_ROW => {
+                        self.preferences.slideshow_zoom = crate::model::next_choice(
+                            &crate::model::SLIDE_ZOOMS,
+                            self.preferences.slideshow_zoom,
+                        )
+                    }
+                    SLIDE_PAN_ROW => {
+                        self.preferences.slideshow_pan = crate::model::next_choice(
+                            &crate::model::SLIDE_PANS,
+                            self.preferences.slideshow_pan,
+                        )
+                    }
+                    SLIDE_SPEED_ROW => {
+                        if !self.preferences.slideshow_moves() {
+                            return vec![];
+                        }
+                        self.preferences.slideshow_speed = self.preferences.slideshow_speed.next()
+                    }
+                    SLIDE_TILT_ROW => {
+                        self.preferences.slideshow_tilt_tenths = crate::model::next_choice(
+                            &crate::model::SLIDE_TILTS,
+                            self.preferences.slideshow_tilt_tenths,
+                        )
+                    }
+                    NOTES_WIDTH_ROW | NOTES_HEIGHT_ROW | GREETING_WIDTH_ROW | GREETING_HEIGHT_ROW
+                    | FORECAST_WIDTH_ROW | FORECAST_HEIGHT_ROW => {
+                        let widget = match index {
+                            NOTES_WIDTH_ROW | NOTES_HEIGHT_ROW => HomeWidget::Notes,
+                            GREETING_WIDTH_ROW | GREETING_HEIGHT_ROW => HomeWidget::Greeting,
+                            _ => HomeWidget::Forecast,
+                        };
+                        let width =
+                            matches!(index, NOTES_WIDTH_ROW | GREETING_WIDTH_ROW | FORECAST_WIDTH_ROW);
+                        if !self.preferences.step_widget_size(widget, width) {
+                            self.notify(self.preferences.language.t("notesNoSize"));
+                            return vec![];
+                        }
+                    }
+                    FORECAST_WEATHER_ROW => {
+                        self.active_weather = HomeWidget::Weather;
+                        self.subpage = Some(Subpage::Weather);
+                        self.focus = Target::WeatherLocation;
+                        self.scroll = 0.;
+                        self.panel_started = (!self.preferences.reduced_motion).then(Instant::now);
+                        return vec![];
+                    }
+                    NOTES_ALL_ROW => self.preferences.notes_all = !self.preferences.notes_all,
+                    NOTES_TEXT_ROW => {
+                        self.preferences.notes_text = (self.preferences.notes_text + 1) % 4
+                    }
+                    NOTES_LINK_ROW => {
+                        self.section = SYSTEM_SECTION;
+                        self.subpage = Some(Subpage::Group(Group::Phone));
+                        self.focus = Target::Setting(PHONE_LINK_ROW);
+                        self.scroll = 0.;
+                        self.panel_started = (!self.preferences.reduced_motion).then(Instant::now);
+                        return vec![];
+                    }
+                    COLOR_EMOJI_ROW => {
+                        self.preferences.color_emoji = !self.preferences.color_emoji
+                    }
+                    SLIDE_FADE_ROW => {
+                        self.preferences.slideshow_fade = crate::model::next_choice(
+                            &crate::model::SLIDE_FADES,
+                            self.preferences.slideshow_fade,
+                        )
+                    }
+                    SLIDE_NOTES_ROW => {
+                        self.preferences.slideshow_notes = !self.preferences.slideshow_notes
+                    }
+                    SLIDE_FILL_ROW => {
+                        self.preferences.slideshow_fill = !self.preferences.slideshow_fill
                     }
                     SLIDE_CLOCK_ROW => {
                         self.preferences.slideshow_clock = !self.preferences.slideshow_clock
@@ -4323,22 +4663,33 @@ impl State {
                     Some(Subpage::DateFormat) => {
                         self.preferences.date_format = crate::model::DateFormat::ALL[index.min(3)];
                     }
+                    Some(Subpage::Style(_)) => {
+                        let style = crate::model::UiStyle::ALL
+                            [index.min(crate::model::UiStyle::ALL.len() - 1)];
+                        self.preferences.ui_style = style;
+                        // Closing restores the style the page holds: now this one.
+                        self.subpage = Some(Subpage::Style(style));
+                    }
+                    Some(Subpage::Transitions) => {
+                        // Several can be on; the last one stays.
+                        let Some(transition) = crate::model::SlideTransition::ALL.get(index) else {
+                            return vec![];
+                        };
+                        let chosen = &mut self.preferences.slideshow_transitions;
+                        if let Some(position) = chosen.iter().position(|t| t == transition) {
+                            if chosen.len() == 1 {
+                                return vec![];
+                            }
+                            chosen.remove(position);
+                        } else {
+                            chosen.push(*transition);
+                        }
+                        self.dirty = true;
+                        return vec![Effect::Save];
+                    }
                     Some(Subpage::GreetingStyle) => {
                         self.preferences.greeting_style = crate::greetings::GreetingStyle::ALL
                             [index.min(crate::greetings::GreetingStyle::ALL.len() - 1)];
-                    }
-                    Some(Subpage::HaEntity(widget)) => {
-                        let Some(entity) = self.ha.sorted().get(index).map(|e| e.id.clone()) else {
-                            return vec![];
-                        };
-                        if let crate::model::HomeWidget::HomeAssistant(i) = widget
-                            && let Some(config) =
-                                self.preferences.ha_widgets.get_mut(usize::from(i))
-                        {
-                            config.entity_id = entity;
-                        }
-                        self.close_subpage();
-                        return vec![Effect::Save];
                     }
                     Some(Subpage::InputIcons(id)) => {
                         let icon = if index == 0 {
@@ -4387,10 +4738,13 @@ impl State {
                     }
                     Some(
                         Subpage::WeatherLocation
-                        | Subpage::Market(_)
                         | Subpage::Greeting
+                        | Subpage::Notes
+                        | Subpage::Forecast
                         | Subpage::Clock
                         | Subpage::AppDrawer
+                        | Subpage::Group(_)
+                        | Subpage::Colour(_)
                         | Subpage::Weather
                         | Subpage::Shortcuts
                         | Subpage::Attributions
@@ -4545,7 +4899,6 @@ impl State {
                     TextField::Location => self.weather.edit(String::new()),
                     TextField::InputName => self.input_name.clear(),
                     TextField::GreetingName => self.input_name.clear(),
-                    TextField::Market(_) => self.input_name.clear(),
                     TextField::Apps => self.query.clear(),
                 },
                 "Done" => {
@@ -4564,6 +4917,9 @@ impl State {
     pub fn back(&mut self) -> Vec<Effect> {
         self.pointer = false;
         self.dirty = true;
+        if self.patch_notes.is_some() {
+            return self.close_patch_notes();
+        }
         if self.moving.take().is_some() {
             return vec![];
         }
@@ -4614,6 +4970,11 @@ impl State {
             if matches!(overlay, Overlay::TileEditor) {
                 self.tile_editor = None;
                 self.focus = Target::TileEditor;
+                self.pressed = None;
+                return vec![];
+            }
+            if matches!(overlay, Overlay::PhoneLink) {
+                self.focus = Target::Setting(PHONE_LINK_SHOW_ROW);
                 self.pressed = None;
                 return vec![];
             }
@@ -4674,4 +5035,33 @@ impl State {
         }
         vec![]
     }
+}
+
+/// Patch notes (assets/patch-notes.json) newer than `seen` up to `current`, newest first, in
+/// `language` (English when it has none). An empty `seen` shows only the current version.
+pub fn patch_notes_since(seen: &str, current: &str, language: &str) -> Vec<(String, Vec<String>)> {
+    let parse = |version: &str| -> Vec<u32> {
+        version.split('.').map(|part| part.parse().unwrap_or(0)).collect()
+    };
+    let all: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("../assets/patch-notes.json")).unwrap_or_default();
+    let (seen_v, current_v) = (parse(seen), parse(current));
+    all.iter()
+        .filter_map(|entry| {
+            let version = entry.get("version")?.as_str()?;
+            let v = parse(version);
+            let newer = if seen.is_empty() { v == current_v } else { v > seen_v };
+            if !newer || v > current_v {
+                return None;
+            }
+            let lines = entry
+                .get(language)
+                .or_else(|| entry.get("en"))?
+                .as_array()?
+                .iter()
+                .filter_map(|line| line.as_str().map(str::to_owned))
+                .collect::<Vec<_>>();
+            (!lines.is_empty()).then(|| (version.to_owned(), lines))
+        })
+        .collect()
 }

@@ -190,11 +190,56 @@ pub fn parse_locations(value: &Value) -> Result<Vec<Location>, String> {
         .collect())
 }
 
+/// One day of the 5-day forecast (Open-Meteo daily values), today first.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+pub struct Day {
+    pub code: u8,
+    pub max: f64,
+    pub min: f64,
+    /// Strongest wind of the day in km/h.
+    pub wind: f64,
+}
+
+/// Up to five days from the forecast's `daily` block; days that do not read well are left out.
+pub fn parse_days(value: &Value) -> Vec<Day> {
+    let daily = &value["daily"];
+    let column = |name: &str| daily[name].as_array().cloned().unwrap_or_default();
+    let (codes, maxima, minima, winds) = (
+        column("weather_code"),
+        column("temperature_2m_max"),
+        column("temperature_2m_min"),
+        column("wind_speed_10m_max"),
+    );
+    let mut days = Vec::new();
+    for index in 0..codes.len().min(5) {
+        let code = codes[index].as_f64().filter(|n| n.fract() == 0. && (0.0..=99.0).contains(n));
+        let max = maxima.get(index).and_then(Value::as_f64);
+        let min = minima.get(index).and_then(Value::as_f64);
+        let wind = winds.get(index).and_then(Value::as_f64).unwrap_or(0.);
+        let (Some(code), Some(max), Some(min)) = (code, max, min) else {
+            break;
+        };
+        if !(-100.0..=70.0).contains(&max) || !(-100.0..=70.0).contains(&min) {
+            break;
+        }
+        days.push(Day {
+            code: code as u8,
+            max,
+            min,
+            wind: if wind.is_finite() { wind.clamp(0., 500.) } else { 0. },
+        });
+    }
+    days
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Cache {
     pub key: String,
     pub updated_at: i64,
     pub reading: Reading,
+    /// The 5-day forecast; empty in caches from before it.
+    #[serde(default)]
+    pub days: Vec<Day>,
 }
 impl Cache {
     pub fn age(&self, now: i64) -> Option<i64> {
@@ -255,6 +300,8 @@ pub struct Weather {
     search_id: u64,
     #[serde(skip)]
     forecast_id: u64,
+    /// The 5-day forecast widget is on.
+    wants_days: bool,
     #[serde(skip)]
     active_key: Option<String>,
     #[serde(skip)]
@@ -346,11 +393,11 @@ impl Weather {
         home_visible: bool,
         now: i64,
     ) -> (Option<Command>, bool) {
-        self.sync_widget(
-            &preferences.weather_settings(crate::model::HomeWidget::Weather),
-            home_visible,
-            now,
-        )
+        // The 5-day forecast uses the main location: fetch for it too when the widget is off.
+        let mut config = preferences.weather_settings(crate::model::HomeWidget::Weather);
+        config.enabled |= preferences.show_forecast;
+        self.wants_days = preferences.show_forecast;
+        self.sync_widget(&config, home_visible, now)
     }
 
     pub fn sync_widget(
@@ -388,7 +435,10 @@ impl Weather {
             }
             self.loading = false;
         } else if let Some(cache) = self.cache.as_ref().filter(|c| {
-            Some(&c.key) == key.as_ref() && c.age(now).is_some_and(|age| age < REFRESH_SECONDS)
+            Some(&c.key) == key.as_ref()
+                && c.age(now).is_some_and(|age| age < REFRESH_SECONDS)
+                // A cache from before the forecast has no days: fetch once more for them.
+                && (!self.wants_days || !c.days.is_empty() || now < self.next_fetch)
         }) {
             self.loading = false;
             self.failed = false;
@@ -423,7 +473,7 @@ impl Weather {
         &mut self,
         id: u64,
         key: &str,
-        result: Result<Reading, String>,
+        result: Result<(Reading, Vec<Day>), String>,
         now: i64,
     ) -> (bool, Option<Command>) {
         if self
@@ -436,11 +486,12 @@ impl Weather {
         self.pending = None;
         self.loading = false;
         match result {
-            Ok(reading) if reading.valid() => {
+            Ok((reading, days)) if reading.valid() => {
                 let cache = Cache {
                     key: key.into(),
                     updated_at: now,
                     reading,
+                    days,
                 };
                 self.cache = Some(cache.clone());
                 self.failed = false;

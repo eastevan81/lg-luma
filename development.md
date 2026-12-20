@@ -134,46 +134,26 @@ in both styles, with wider row spacing and scroll padding for the name. Long nam
 to the card width. Favorites, Home previews and app-management cards stay unlabeled; labels do not
 change card sizes or hit regions. The preference is stored as `show_drawer_app_names`.
 
-### Market price widgets
+### Forecast and notes widgets
 
-`crypto` and `stocks` preferences hold `enabled`, `symbol`, `currency`, and `position`.
-Both default off and occupy 1×1 cells. The existing add/configure/move/remove workflow
-supports them, and Reset restores the original Greeting/Weather membership without
-discarding configured symbols. Crypto quote currency is selectable; Stocks uses the
-provider's listing currency, preserving minor-unit currency codes such as `GBp`.
-Stocks also accepts Yahoo Finance index symbols such as `^GSPC` (S&P 500).
-Symbol fields show the live draft while the TV keyboard is open.
+`show_forecast`/`forecast_position` and `show_notes`/`notes_position` sit beside the greeting and
+weather fields; both span 4×1. The forecast reads `days` from the main weather cache (the same
+Open-Meteo request asks for five daily values) and uses the main location and unit. The notes
+widget draws nothing while there are no notes; the first note from the phone turns it on at the
+first free spot.
 
-Additional instances persist in `extra_crypto`, `extra_stocks`, and `extra_weather`,
-with stable per-type indices and independent settings, positions and request generations.
-Legacy primary preferences remain compatible. Weather instances have separate workers and
-cache files; market instances share one bounded worker. Reset disables extra instances
-without discarding their configuration. Placement and resizing account for every instance.
-Move mode uses the same preview geometry as browsing, with non-interactive instructions above:
-arrows to move, OK to confirm and a backspace icon for Back to cancel.
-Unconfigured prices show “Not set” and “Configure in Settings”; market settings use a compact
-provider info card instead of an unstructured description block.
+Additional weather instances persist in `extra_weather`, with stable indices and independent
+settings, positions and request generations. Reset disables extra instances without discarding
+their configuration. Placement and resizing account for every instance.
 
-`src/markets.rs` owns a bounded HTTP worker and per-widget request generations. Prices
-come from Coinbase's unauthenticated spot-price endpoint and Yahoo Finance's unofficial
-public chart endpoint. No API credentials are used. Requests use fixed HTTPS origins,
-no proxy or redirects, an eight-second deadline, and a 64 KiB reply limit. Symbols are
-strictly validated before URL construction, and quote identity, units, finite positive
-prices, and timestamps are validated before rendering. Crypto fetches the previous UTC
-day's historic spot price within the same eight-second job budget for daily comparison.
-Stocks use `chartPreviousClose` with `previousClose` as a fallback. Invalid/missing
-baselines never produce fabricated zero changes. Direction arrows and signed percentages
-use green/red, with rounded zeroes remaining neutral.
-Refresh is five minutes while Home is visible. Relative ages use the original quote time
-and advance through minutes, hours and days, rather than resetting when stock data refreshes.
-Failed refreshes show the last in-memory quote with its age and
-an explicit warning. There is no persistent price cache or trading capability.
+### Phone link
 
-Scripts, fixed-time captures, and frame-limited previews disable public market requests.
-`--market-test-server http://127.0.0.1:PORT` enables loopback-only mock requests on desktop
-and is rejected on TV. `xvfb-run -a pnpm test:markets` checks both widgets, editing,
-currency, persistence, delayed timestamps, failures, bounded replies and redirect refusal.
-CI runs this as its own isolated smoke suite. Tests never call public market feeds.
+`src/phone_link.rs` serves a page on the TV's private address at port 8737 while
+`phone_link` is on. The path holds a 16-character token kept in `preferences.phone.json` with
+the notes and her own lines; New link makes a new token and the old address stops at once.
+The worker only serves the last published snapshot and sends changes to the main loop, which
+checks them. Settings the page may change are listed in `src/web_settings.rs`; connection
+details and secrets are never listed or accepted.
 
 `greeting_name` is a locally saved, trimmed, control-free name limited to 40 characters.
 Greeting settings reuse the native/desktop keyboard paths and commit typed replacements on

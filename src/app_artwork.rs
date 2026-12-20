@@ -2,7 +2,7 @@
 //! requests visible cards only; it uploads finished pixels on the SDL thread.
 use crate::model::valid_app_id;
 use image::{ImageReader, Limits, RgbaImage};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     cell::RefCell,
@@ -118,7 +118,7 @@ const REQUEST_SLOTS: usize = 16;
 // Prefetched icons in flight at once: the rest of the request queue stays free for visible cards.
 const PREFETCH_SLOTS: usize = 8;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Source {
     pub id: String,
     directory: Option<PathBuf>,

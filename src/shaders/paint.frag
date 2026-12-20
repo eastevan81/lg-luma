@@ -68,17 +68,25 @@ void main() {
         return;
     }
 #endif
+    // Outside of the outline (a rounded inner corner): glass -1500, shapes border + 10000.
+    float param = v_params.y;
+    bool inverted = false;
 #ifdef GLASS_ONLY
     // Resting glass only (PaintPrograms::glass_rim): the same glass path, nothing else.
     bool glass = true;
 #else
-    bool glass = v_params.y < -999.0;
+    inverted = param > 9000.0 || (param < -1400.0 && param > -1600.0);
+    if (param > 9000.0)
+        param -= 10000.0;
+    bool glass = param < -999.0;
 #endif
-    float blur = glass ? 0.0 : max(-v_params.y, 0.0);
+    float blur = glass ? 0.0 : max(-param, 0.0);
     vec2 half_size = v_shape.zw - vec2(blur);
     float radius = min(v_params.x, min(half_size.x, half_size.y));
     vec2 q = abs(v_shape.xy) - half_size + vec2(radius);
     float d = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - radius;
+    if (inverted)
+        d = -d;
     // Box-filtered coverage of one drawable pixel (u_aa) centred on the edge: an edge on a
     // pixel boundary stays one crisp step, and a one-pixel border is fully opaque.
     float alpha = clamp(0.5 - d / u_aa, 0.0, 1.0);
@@ -100,6 +108,8 @@ void main() {
             vec2 axis = q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
             vec2 normal = sign(v_shape.xy) * (max(q.x, q.y) > 0.0
                 ? outside / max(length(outside), 0.0001) : axis);
+            if (inverted)
+                normal = -normal;
             float rim = 1.0 - smoothstep(0.0, bevel, depth);
             // Bounded curved-lens profile, not a wide painted bevel.
             float slope = rim * rim;
@@ -122,8 +132,8 @@ void main() {
     if (blur > 0.0) {
         alpha = 1.0 - smoothstep(-blur, blur, d);
     }
-    if (v_params.y > 0.0) {
-        alpha *= clamp(0.5 + (d + v_params.y) / u_aa, 0.0, 1.0);
+    if (param > 0.0) {
+        alpha *= clamp(0.5 + (d + param) / u_aa, 0.0, 1.0);
     }
     vec4 color = texture2D(u_texture, v_uv);
     if (u_app) {

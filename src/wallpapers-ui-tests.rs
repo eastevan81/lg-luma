@@ -83,7 +83,7 @@ fn cycling_button_toggles_on_off_without_opening_a_page_or_moving_controls() {
     let mut state = ready();
     state.open(2);
     state.section = 1;
-    state.focus = Target::UploadWallpaper;
+    state.focus = Target::WallpaperFit;
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::WallpaperCycle);
     state.direction(Direction::Down, &controls(&state));
@@ -332,8 +332,8 @@ fn upload_is_modal_and_close_restores_its_exact_parent() {
     let mut state = ready();
     state.open(2);
     state.section = 1;
-    state.focus = Target::WallpaperCycle;
-    state.direction(Direction::Up, &controls(&state));
+    state.focus = Target::Setting(crate::state::NAS_POOL_ROW);
+    state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::UploadWallpaper);
     assert!(state.activate().is_empty());
     assert!(matches!(state.overlay, Some(Overlay::WallpaperUpload)));
@@ -348,8 +348,8 @@ fn upload_is_modal_and_close_restores_its_exact_parent() {
     assert!(state.overlay.is_none());
     assert_eq!(state.focus, Target::UploadWallpaper);
     assert_eq!(state.section, 1);
-    state.direction(Direction::Down, &controls(&state));
-    assert_eq!(state.focus, Target::WallpaperCycle);
+    state.direction(Direction::Up, &controls(&state));
+    assert_eq!(state.focus, Target::Setting(crate::state::NAS_POOL_ROW));
 }
 
 #[test]
@@ -532,7 +532,7 @@ fn remote_background_focus_stays_below_the_fixed_upload_action() {
     }
     assert_eq!(state.focus, Target::Background(2));
     state.direction(Direction::Up, &controls(&state));
-    assert_eq!(state.focus, Target::BackgroundColour);
+    assert_eq!(state.focus, Target::UploadWallpaper);
 }
 
 #[test]

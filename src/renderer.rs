@@ -82,6 +82,17 @@ pub enum Draw {
     AppImage(Arc<crate::app_artwork::Artwork>, Rect, f32, Color),
     Clip(Option<Rect>),
     EdgeFade(Option<[f32; 4]>),
+    /// Turns the following draws about their own centres by this many radians (0: upright).
+    /// Only the slideshow uses it, for its slow tilt.
+    Rotate(f32),
+    /// Draws the following images at their exact positions instead of whole pixels, so a slow
+    /// pan glides instead of stepping a pixel at a time. Only the slideshow uses it.
+    Smooth(bool),
+    /// Glass shaped as the first rect, drawn only inside the second: joins touching widget
+    /// cards into one tile without the rims of the pieces showing at the joints.
+    GlassPart(Rect, Rect, f32, Color),
+    /// A shape (radius, border as in Shape) drawn only inside the second rect.
+    ShapePart(Rect, Rect, f32, f32, Color),
 }
 
 struct Texture {
@@ -116,6 +127,8 @@ struct TextKey {
 
 struct TextRun {
     x_extent: Option<[f32; 3]>,
+    /// Colour emoji drawn as pictures, where they sit in the run.
+    emoji: Vec<(char, Rect)>,
     mesh: Option<vector::Mesh>,
     missing_glyphs: usize,
     failures: usize,
@@ -378,11 +391,12 @@ fn profile_skip(command: &Draw) -> bool {
         Draw::Image(..) | Draw::TintedImage(..) => "image",
         Draw::AppImage(..) => "app",
         Draw::Shape(..) => "shape",
-        Draw::Glass(..) => "glass",
+        Draw::Glass(..) | Draw::GlassPart(..) => "glass",
+        Draw::ShapePart(..) => "shape",
         Draw::RoundedGradient(..) | Draw::DiagonalShape(..) => "gradient",
         Draw::Shadow(..) => "shadow",
         Draw::Text(..) => "text",
-        Draw::Clip(_) | Draw::EdgeFade(_) => return false,
+        Draw::Clip(_) | Draw::EdgeFade(_) | Draw::Rotate(_) | Draw::Smooth(_) => return false,
     };
     skip.iter().any(|entry| entry == kind || entry == "all")
 }
@@ -516,6 +530,8 @@ pub struct Renderer {
     vector_program: GLuint,
     text_program: GLuint,
     text_embolden: f32,
+    /// Emoji as colour pictures instead of one-colour outlines.
+    color_emoji: bool,
     buffer: GLuint,
     vao: GLuint,
     /// Whether meshes have their own vertex array objects (see vector::use_vertex_arrays).
@@ -540,6 +556,8 @@ pub struct Renderer {
     batches: Vec<Batch>,
     clip: Option<Rect>,
     fade: Option<[f32; 4]>,
+    rotation: f32,
+    smooth: bool,
     frame: u64,
     stats: RenderStats,
     pub info: GraphicsInfo,
@@ -740,6 +758,7 @@ impl Renderer {
             vector_program,
             text_program,
             text_embolden,
+            color_emoji: false,
             buffer,
             vao,
             vertex_arrays,
@@ -760,6 +779,8 @@ impl Renderer {
             batches: Vec::new(),
             clip: None,
             fade: None,
+            rotation: 0.,
+            smooth: false,
             frame: 0,
             stats: RenderStats::new(Size::HD),
             info: GraphicsInfo {
@@ -771,6 +792,14 @@ impl Renderer {
                 fragment_highp,
             },
         })
+    }
+
+    /// Colour or one-colour emoji (Settings › Phone); cached text runs are rebuilt.
+    pub fn set_color_emoji(&mut self, color: bool) {
+        if self.color_emoji != color {
+            self.color_emoji = color;
+            self.text_runs.clear();
+        }
     }
 
     fn ensure_font(&mut self, id: u16) -> bool {
@@ -968,11 +997,19 @@ impl Renderer {
             }
         }
         let start = self.vertices.len() / 14;
+        let (sin, cos) = self.rotation.sin_cos();
+        let (cx, cy) = (rect.x + rect.w / 2., rect.y + rect.h / 2.);
         for (x, y) in [(0., 0.), (1., 0.), (0., 1.), (0., 1.), (1., 0.), (1., 1.)] {
             let color = colors[y as usize];
+            let (mut px, mut py) = (rect.x + x * rect.w, rect.y + y * rect.h);
+            if self.rotation != 0. {
+                let (dx, dy) = (px - cx, py - cy);
+                px = cx + dx * cos - dy * sin;
+                py = cy + dx * sin + dy * cos;
+            }
             self.vertices.extend_from_slice(&[
-                rect.x + x * rect.w,
-                rect.y + y * rect.h,
+                px,
+                py,
                 uv[0] + x * (uv[2] - uv[0]),
                 uv[1] + y * (uv[3] - uv[1]),
                 color[0],
@@ -1032,6 +1069,35 @@ impl Renderer {
         }
     }
 
+    /// Part of a glass or shape: `shape` gives the outline, only `area` is drawn. A negative
+    /// radius draws the outside of the outline instead (a rounded inner corner).
+    fn part(&mut self, shape: Rect, area: Rect, radius: f32, border: f32, color: Color) {
+        let inverted = radius < 0.;
+        let radius = radius.abs();
+        // The shader reads these as "outside": glass -1500, shapes border + 10000.
+        let border = match (inverted, border <= -999.) {
+            (false, _) => border,
+            (true, true) => -1500.,
+            (true, false) => border + 10000.,
+        };
+        let area = self.snap(area);
+        // The outside of a shape reaches past its box.
+        let bound = if inverted { area } else { shape };
+        let x0 = area.x.max(bound.x);
+        let y0 = area.y.max(bound.y);
+        let x1 = (area.x + area.w).min(bound.x + bound.w);
+        let y1 = (area.y + area.h).min(bound.y + bound.h);
+        if x1 <= x0 || y1 <= y0 || shape.w <= 0. || shape.h <= 0. {
+            return;
+        }
+        let shape = self.snap(shape);
+        let radius = radius.min(shape.w / 2.).min(shape.h / 2.).max(0.);
+        let start = self.vertices.len() / 14;
+        self.quad_part(shape, [x0, y0, x1, y1], [0., 0., 1., 1.], radius, border, [color; 2]);
+        let texture = self.white.id;
+        self.paint_batch(start, 6, texture, None, false, false);
+    }
+
     /// The interior of an app face or image that completely covers earlier draws.
     fn opaque_cover(&self, next: Option<&Draw>) -> Option<Rect> {
         let (rect, radius) = match next? {
@@ -1056,7 +1122,10 @@ impl Renderer {
     fn cover_after(&self, later: &[Draw], rect: Rect) -> Option<Rect> {
         let (cx, cy) = (rect.x + rect.w / 2., rect.y + rect.h / 2.);
         for command in later.iter().take(512) {
-            if matches!(command, Draw::Clip(_) | Draw::EdgeFade(_)) {
+            if matches!(
+                command,
+                Draw::Clip(_) | Draw::EdgeFade(_) | Draw::Rotate(_) | Draw::Smooth(_)
+            ) {
                 return None;
             }
             // Keep the shadow mask's sampling grid when a face is being tinted.
@@ -1598,6 +1667,12 @@ impl Renderer {
             return;
         }
         let rect = Rect::new(0., 0., rect.w, rect.h);
+        // Emoji draw in one colour from the TV's own emoji font; their joiners, variation
+        // selectors and skin tones have no outline of their own.
+        let text = &text
+            .chars()
+            .filter(|c| !is_emoji_joiner(*c))
+            .collect::<String>();
         // Preserve the view's optical-font choice even if quantization crosses
         // the 32px threshold. The choice is also part of the run cache key.
         let font_id = style.weight + if style.size >= 32. { 1000 } else { 0 };
@@ -1607,16 +1682,30 @@ impl Renderer {
             self.stats.glyph_failures += text.chars().count();
             return;
         }
-        let (mut needs_cjk, mut needs_hangul) = (false, false);
+        let (mut needs_cjk, mut needs_hangul, mut needs_emoji) = (false, false, false);
         for c in text.chars() {
             if !c.is_ascii_control() && self.fonts[&font_id].lookup_glyph_index(c) == 0 {
                 if is_hangul(c) {
                     needs_hangul = true;
+                } else if is_emoji(c) {
+                    needs_emoji = true;
                 } else {
                     needs_cjk = true;
                 }
             }
         }
+        let emoji_ready = needs_emoji && self.ensure_font(EMOJI_FONT);
+        // In one colour, the colour font still draws what the one-colour font lacks.
+        let mono_lacks = |fonts: &HashMap<u16, Font>| {
+            text.chars().any(|c| {
+                is_emoji(c)
+                    && fonts.get(&EMOJI_FONT).is_none_or(|f| f.lookup_glyph_index(c) == 0)
+            })
+        };
+        let color_ready = needs_emoji
+            && (self.color_emoji || mono_lacks(&self.fonts))
+            && self.ensure_font(COLOR_EMOJI_FONT);
+        let color_first = self.color_emoji;
         // Each fallback loads only when a run needs it, so Korean text never
         // pulls in the larger Chinese font and vice versa.
         let cjk_ready = needs_cjk && self.ensure_font(cjk_id);
@@ -1627,6 +1716,15 @@ impl Renderer {
                 font_id
             } else if is_hangul(c) {
                 if hangul_ready { hangul_id } else { font_id }
+            } else if color_first
+                && color_ready
+                && fonts[&COLOR_EMOJI_FONT].lookup_glyph_index(c) != 0
+            {
+                COLOR_EMOJI_FONT
+            } else if emoji_ready && fonts[&EMOJI_FONT].lookup_glyph_index(c) != 0 {
+                EMOJI_FONT
+            } else if color_ready && fonts[&COLOR_EMOJI_FONT].lookup_glyph_index(c) != 0 {
+                COLOR_EMOJI_FONT
             } else if cjk_ready {
                 cjk_id
             } else {
@@ -1726,7 +1824,18 @@ impl Renderer {
         let mut missing_glyphs = 0;
         let mut failures = 0;
         let multisampled = self.stats.multisample_samples > 1;
+        let mut emoji = Vec::new();
         for (c, x, baseline, selected) in placed {
+            // In colour, an emoji is a picture as wide as its advance.
+            if selected == COLOR_EMOJI_FONT {
+                let advance = self.fonts[&COLOR_EMOJI_FONT].metrics(c, size_f).advance_width;
+                let side = size_f * 1.15;
+                emoji.push((
+                    c,
+                    Rect::new(x + (advance - side) / 2., baseline - side * 0.82, side, side),
+                ));
+                continue;
+            }
             if self.fonts[&selected].lookup_glyph_index(c) == 0 && !c.is_whitespace() {
                 missing_glyphs += 1;
             }
@@ -1791,6 +1900,7 @@ impl Renderer {
                 missing_glyphs,
                 failures,
                 frame: self.frame,
+                emoji,
             },
         );
         self.submit_text(key, origin, color);
@@ -1799,6 +1909,7 @@ impl Renderer {
     fn submit_text(&mut self, key: TextKey, origin: [f32; 2], tint: Color) {
         let run = self.text_runs.get_mut(&key).unwrap();
         run.frame = self.frame;
+        let emoji = run.emoji.clone();
         self.stats.missing_glyphs += run.missing_glyphs;
         self.stats.glyph_failures += run.failures;
         if let Some(mesh) = &run.mesh {
@@ -1809,6 +1920,40 @@ impl Renderer {
                 fade: self.fade,
             });
         }
+            for (c, rect) in emoji {
+            let rect = Rect::new(origin[0] + rect.x, origin[1] + rect.y, rect.w, rect.h);
+            self.emoji_image(c, rect, [1., 1., 1., tint[3]]);
+        }
+    }
+
+    /// One colour emoji picture, from the TV's colour emoji font.
+    fn emoji_image(&mut self, c: char, rect: Rect, tint: Color) {
+        let key = format!("emoji:{:x}", u32::from(c));
+        let frame = self.frame;
+        let fonts = &self.fonts;
+        let entry = self.textures.entry(key).or_insert_with(|| {
+            let png = fonts.get(&COLOR_EMOJI_FONT)?.color_png(c)?;
+            match image::load_from_memory(&png) {
+                Ok(image) => {
+                    let image = image.into_rgba8();
+                    Some(texture(image.width(), image.height(), image.as_raw()))
+                }
+                Err(error) => {
+                    eprintln!("Colour emoji {c:?}: {error}");
+                    None
+                }
+            }
+        });
+        let Some(texture) = entry else {
+            return;
+        };
+        texture.frame = frame;
+        let id = texture.id;
+        // Keep the picture's own shape inside the square.
+        let scale = (rect.w / texture.width as f32).min(rect.h / texture.height as f32);
+        let (w, h) = (texture.width as f32 * scale, texture.height as f32 * scale);
+        let rect = Rect::new(rect.x + (rect.w - w) / 2., rect.y + (rect.h - h) / 2., w, h);
+        self.gradient_quad(rect, [0., 0., 1., 1.], 0., 0., [tint; 2], id, None, None);
     }
 
     fn image(&mut self, path: &str, rect: Rect, radius: f32, contain: bool, tint: Color) {
@@ -1893,7 +2038,10 @@ impl Renderer {
         }
         if scrims.is_empty() {
             // Square images take the plain texture path already: no edge distance to spare.
-            let hole = if opaque {
+            // A turned picture is drawn whole: the split around a hole assumes an upright quad.
+            let hole = if self.rotation != 0. {
+                None
+            } else if opaque {
                 self.fill_interior(rect, radius).map(Hole::Opaque)
             } else if radius > 0. {
                 self.translucent_interior(rect, radius)
@@ -1919,6 +2067,9 @@ impl Renderer {
     /// turns a half-covered edge pixel into a soft 2-pixel band; whole pixels stay crisp.
     /// LUMA_SNAP=0 keeps logical positions (for comparison).
     fn snap(&self, rect: Rect) -> Rect {
+        if self.smooth {
+            return rect;
+        }
         snap_rect(rect, self.stats.viewport.scale)
     }
 
@@ -2140,6 +2291,8 @@ impl Renderer {
         self.batches.clear();
         self.clip = None;
         self.fade = None;
+        self.rotation = 0.;
+        self.smooth = false;
         let mut index = 0;
         while index < commands.len() {
             let command = &commands[index];
@@ -2183,6 +2336,12 @@ impl Renderer {
                 continue;
             }
             match command {
+                Draw::GlassPart(shape, area, radius, tint) => {
+                    self.part(*shape, *area, *radius, -1000., *tint)
+                }
+                Draw::ShapePart(shape, area, radius, border, color) => {
+                    self.part(*shape, *area, *radius, *border, *color)
+                }
                 Draw::Glass(rect, radius, tint) => {
                     let split = self
                         .glass_split
@@ -2302,6 +2461,8 @@ impl Renderer {
                 }
                 Draw::Clip(clip) => self.clip = *clip,
                 Draw::EdgeFade(fade) => self.fade = *fade,
+                Draw::Rotate(angle) => self.rotation = *angle,
+                Draw::Smooth(smooth) => self.smooth = *smooth,
             }
         }
     }
@@ -2942,7 +3103,49 @@ fn is_hangul(c: char) -> bool {
     )
 }
 
+/// The TV's monochrome emoji font, read where webOS keeps it (LUMA_EMOJI_FONT overrides).
+const EMOJI_FONT: u16 = 4000;
+/// The TV's colour emoji font (LUMA_COLOR_EMOJI_FONT overrides).
+const COLOR_EMOJI_FONT: u16 = 4001;
+
+/// Pictographs and symbols the emoji font draws.
+pub fn is_emoji(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2190}'..='\u{21FF}'
+            | '\u{2300}'..='\u{23FF}'
+            | '\u{2460}'..='\u{24FF}'
+            | '\u{25A0}'..='\u{27BF}'
+            | '\u{2900}'..='\u{297F}'
+            | '\u{2B00}'..='\u{2BFF}'
+            | '\u{3030}'
+            | '\u{303D}'
+            | '\u{3297}'
+            | '\u{3299}'
+            | '\u{1F000}'..='\u{1FAFF}'
+    )
+}
+
+/// Characters that only modify an emoji: dropped before drawing.
+pub fn is_emoji_joiner(c: char) -> bool {
+    matches!(
+        c,
+        '\u{200D}' | '\u{FE0E}' | '\u{FE0F}' | '\u{20E3}' | '\u{1F3FB}'..='\u{1F3FF}'
+    ) || ('\u{E0020}'..='\u{E007F}').contains(&c)
+}
+
 fn load_font(directory: &Path, id: u16) -> Result<Font, String> {
+    if id == EMOJI_FONT || id == COLOR_EMOJI_FONT {
+        let (variable, default) = if id == EMOJI_FONT {
+            ("LUMA_EMOJI_FONT", "/usr/share/fonts/NotoEmoji-Regular.ttf")
+        } else {
+            ("LUMA_COLOR_EMOJI_FONT", "/usr/share/fonts/NotoColorEmoji.ttf")
+        };
+        let path = std::env::var_os(variable).map_or_else(|| default.into(), PathBuf::from);
+        let bytes = std::fs::read(&path)
+            .map_err(|e| format!("Emoji font {}: {e}", path.display()))?;
+        return Font::from_bytes(bytes).map_err(|e| format!("Emoji font {}: {e}", path.display()));
+    }
     let name = if id >= 3000 {
         format!("font-kr-{}.ttf", id - 3000)
     } else if id >= 2000 {
