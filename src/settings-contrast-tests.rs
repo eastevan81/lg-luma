@@ -86,7 +86,8 @@ fn focused_corner_settings_and_wallpaper_actions_keep_dark_labels() {
             assert_readable_focus(&state);
         }
         state.open(2);
-        state.section = 1;
+        state.section = crate::state::PICTURES_SECTION;
+        state.subpage = Some(crate::state::Subpage::Gallery);
         let upload = crate::wallpapers::Wallpaper {
             id: format!("custom-{:032x}", 1),
             directory: std::path::PathBuf::from(format!("/preview/wallpapers/custom-{:032x}", 1)),
@@ -123,11 +124,12 @@ fn focused_settings_sidebar_and_wallpaper_options_keep_contrast_in_every_languag
             assert_readable_focus(&state);
         }
         state.section = 1;
-        for target in [
-            Target::WallpaperGradient,
-            Target::WallpaperCycle,
-            Target::UploadWallpaper,
-        ] {
+        for target in [Target::Group(crate::state::Group::BackgroundFilters), Target::WallpaperCycle] {
+            state.focus = target;
+            assert_readable_focus(&state);
+        }
+        state.section = crate::state::PICTURES_SECTION;
+        for target in [Target::UploadWallpaper, Target::NasBrowse] {
             state.focus = target;
             assert_readable_focus(&state);
         }

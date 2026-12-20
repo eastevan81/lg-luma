@@ -1,4 +1,4 @@
-# Handoff: LumaEast 3.18.0 (branch `dev-3.15`)
+# Handoff: LumaEast 3.25.0 (branch `dev-3.15`)
 
 Personal fork of ecklf/lg-luma. App ID `com.east.luma`, title "LumaEast", installs beside the
 stock Luma. `main` holds the working stage 1 (3.14.0) and the Homebrew feed in `repo/`. This branch

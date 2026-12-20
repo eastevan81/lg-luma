@@ -47,7 +47,7 @@ try {
 }
 const weights = spawnSync(
   'python3',
-  [path.join(import.meta.dirname, 'font-weights.py'), out, cjk, hangul],
+  [path.join(import.meta.dirname, 'font-weights.py'), out, cjk, hangul, path.join(source, 'fonts/themes')],
   {
     encoding: 'utf8',
   },
@@ -59,6 +59,13 @@ if (weights.error || weights.status !== 0) {
 }
 await fs.copyFile(path.join(source, 'fonts/ofl.txt'), path.join(out, 'font-license.txt'));
 await fs.copyFile(path.join(source, 'fonts/noto-ofl.txt'), path.join(out, 'font-cjk-license.txt'));
+// Theme fonts: one SIL Open Font License each, kept next to the fonts.
+for (const family of ['pressstart2p', 'silkscreen', 'orbitron', 'rajdhani']) {
+  await fs.copyFile(
+    path.join(source, `fonts/themes/OFL-${family}.txt`),
+    path.join(out, `font-theme-license-${family}.txt`),
+  );
+}
 
 // Midnight and the other built-in gradient styles (src/model.rs GRADIENT_STYLES).
 const gradients = (await fs.readdir(path.join(source, 'wallpapers')))
@@ -191,4 +198,6 @@ await sharp(path.join(source, 'app-icon.svg'))
   .resize(130, 130)
   .png()
   .toFile(path.join(out, 'app-icon-large.png'));
+// Themed app icons (drawn by tools/theme-icons.py), used as they are.
+await fs.cp(path.join(source, 'theme-icons'), path.join(out, 'theme-icons'), { recursive: true });
 console.log(`Native artwork ready: ${path.relative(root, out)}`);

@@ -7,7 +7,7 @@ pub const BACKGROUNDS: [(&str, &str); 1] = [("midnight", "Midnight")];
 pub const DEFAULT_BACKGROUND: &str = "midnight";
 /// Colour styles of the built-in gradient background (Settings › Appearance). The chosen one is
 /// also what shows when a picture is missing.
-pub const GRADIENT_STYLES: [(&str, &str); 14] = [
+pub const GRADIENT_STYLES: [(&str, &str); 29] = [
     ("midnight", "Midnight"),
     ("ocean", "Ocean"),
     ("forest", "Forest"),
@@ -22,6 +22,21 @@ pub const GRADIENT_STYLES: [(&str, &str); 14] = [
     ("sand", "Sand"),
     ("slate", "Slate"),
     ("graphite", "Graphite"),
+    ("pixel-dusk", "Pixel dusk"),
+    ("pixel-lake", "Pixel lake"),
+    ("neon-city", "Neon city"),
+    ("neon-alley", "Neon alley"),
+    ("c64-land", "C64 land"),
+    ("pixel-morning", "Pixel morning"),
+    ("pixel-night", "Pixel night"),
+    ("neon-sunrise", "Neon sunrise"),
+    ("neon-frost", "Neon frost"),
+    ("neon-market", "Neon market"),
+    ("c64-night", "C64 night"),
+    ("c64-sea", "C64 sea"),
+    ("farm-morning", "Farm morning"),
+    ("farm-orchard", "Farm orchard"),
+    ("farm-evening", "Farm evening"),
 ];
 
 // Generic fallbacks use delimited words, so "game" does not match "endgame".
@@ -577,6 +592,8 @@ pub struct Preferences {
     pub wallpaper_gradient: bool,
     /// With the gradient on: uploaded photos get the subtle, photo-aware one instead.
     pub subtle_photo_gradient: bool,
+    /// With the subtle gradient: Medium, a little more shade at the top and bottom.
+    pub gradient_medium: bool,
     /// Unix seconds of the last automatic or chosen wallpaper change, for the timed modes.
     pub wallpaper_changed: u64,
     /// Pick a random background each time the launcher starts (TV start).
@@ -600,6 +617,20 @@ pub struct Preferences {
     pub slideshow_fade: u8,
     /// Emoji in notes and greetings in colour, from the TV's colour emoji font.
     pub color_emoji: bool,
+    /// Notes sit against the right side of their box instead of the left.
+    pub notes_right: bool,
+    /// Themes lay their filter (big pixels, 16 colours, scanlines) over background pictures.
+    pub theme_filter: bool,
+    /// Themes draw the main apps with their own drawn icons (assets/theme-icons).
+    pub themed_icons: bool,
+    /// Background filters: darker corners (older settings saved on/off), and a colour tone.
+    #[serde(deserialize_with = "Vignette::deserialize")]
+    pub wallpaper_vignette: Vignette,
+    /// Background filters: an effect over the picture.
+    pub wallpaper_effect: PictureEffect,
+    /// Text size in percent of Luma's own, 80 to 150.
+    pub text_size: u8,
+    pub wallpaper_tone: PictureTone,
     /// The newest version whose patch notes were shown (or that was installed fresh).
     pub seen_version: String,
     /// Card look: how much the glass darkens what is behind it, in percent (GLASS_FROSTS).
@@ -647,15 +678,21 @@ pub enum WallpaperSource {
     Tv,
     Nas,
     Mixed,
+    /// The theme's own pictures (in other styles: the TV's).
+    Theme,
+    /// No picture: the theme's own screen colour, or the default colour.
+    Colour,
 }
 
 impl WallpaperSource {
-    pub const ALL: [Self; 3] = [Self::Tv, Self::Nas, Self::Mixed];
+    pub const ALL: [Self; 5] = [Self::Tv, Self::Nas, Self::Mixed, Self::Theme, Self::Colour];
     pub fn label_key(self) -> &'static str {
         match self {
             Self::Tv => "sourceTv",
             Self::Nas => "sourceNas",
             Self::Mixed => "sourceMixed",
+            Self::Theme => "sourceTheme",
+            Self::Colour => "sourceColour",
         }
     }
 }
@@ -797,16 +834,80 @@ pub enum UiStyle {
     Minimal,
     /// Black panels, white outlines, yellow focus.
     Contrast,
+    /// Theme: pixel art, stepped frames, pixel fonts and pixel backgrounds.
+    Pixel,
+    /// Theme: neon cyberpunk city, cut frames, glow and scanlines.
+    Neon,
+    /// Theme: a home computer of the eighties, 16 colours and a block font.
+    C64,
+    /// Theme: Pixel's frames and fonts on friendlier, lighter blue panels.
+    #[serde(rename = "pixellight")]
+    PixelLight,
+    /// Theme: a cozy farm in pixel art, wood panels, straw frames and leaf green.
+    Harvest,
+}
+
+/// The colours of a pixel-art theme (Pixel, Pixel Light, Harvest): they share frames and fonts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PixelPalette {
+    pub panel: u32,
+    pub frame: u32,
+    pub focus: u32,
+    pub focus_frame: u32,
+    pub shadow: u32,
+    /// Letters on the focused fill.
+    pub focus_ink: u32,
+    /// The screen without a background picture.
+    pub screen: u32,
 }
 
 impl UiStyle {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 10] = [
         Self::Glass,
         Self::Tonal,
         Self::Tiles,
         Self::Minimal,
         Self::Contrast,
+        Self::Pixel,
+        Self::PixelLight,
+        Self::Harvest,
+        Self::Neon,
+        Self::C64,
     ];
+
+    /// The colours of a pixel-art theme, or None.
+    pub fn pixel_palette(self) -> Option<PixelPalette> {
+        Some(match self {
+            Self::Pixel => PixelPalette {
+                panel: 0x1d0f3a,
+                frame: 0xffd23f,
+                focus: 0xffd23f,
+                focus_frame: 0xffffff,
+                shadow: 0x12082a,
+                focus_ink: 0x1b1038,
+                screen: 0x1d0f3a,
+            },
+            Self::PixelLight => PixelPalette {
+                panel: 0x4a6bb8,
+                frame: 0xffd23f,
+                focus: 0xffd23f,
+                focus_frame: 0xffffff,
+                shadow: 0x2b3f78,
+                focus_ink: 0x1f2d5c,
+                screen: 0x6f93d8,
+            },
+            Self::Harvest => PixelPalette {
+                panel: 0x6e4a2a,
+                frame: 0xf2c879,
+                focus: 0x86c34f,
+                focus_frame: 0xfff4d6,
+                shadow: 0x3a2614,
+                focus_ink: 0x1f3310,
+                screen: 0x5f8f3c,
+            },
+            _ => return None,
+        })
+    }
     pub fn label_key(self) -> &'static str {
         match self {
             Self::Glass => "uiGlass",
@@ -814,6 +915,11 @@ impl UiStyle {
             Self::Tiles => "uiTiles",
             Self::Minimal => "uiMinimal",
             Self::Contrast => "uiContrast",
+            Self::Pixel => "uiPixel",
+            Self::Neon => "uiNeon",
+            Self::C64 => "uiC64",
+            Self::PixelLight => "uiPixelLight",
+            Self::Harvest => "uiHarvest",
         }
     }
     pub fn hint_key(self) -> &'static str {
@@ -823,7 +929,211 @@ impl UiStyle {
             Self::Tiles => "uiTilesHint",
             Self::Minimal => "uiMinimalHint",
             Self::Contrast => "uiContrastHint",
+            Self::Pixel => "uiPixelHint",
+            Self::Neon => "uiNeonHint",
+            Self::C64 => "uiC64Hint",
+            Self::PixelLight => "uiPixelLightHint",
+            Self::Harvest => "uiHarvestHint",
         }
+    }
+
+    /// The theme's fonts: (display font, body font, size scale), or None for Inter.
+    /// Ids are the renderer's: 5000 + the index of the theme font file.
+    pub fn theme_fonts(self) -> Option<FontTheme> {
+        match self {
+            // Press Start 2P is one em per letter: drawn smaller to keep Inter's line lengths.
+            Self::Pixel | Self::PixelLight | Self::Harvest => {
+                Some(FontTheme { display: 5000, body: 5001, display_scale: 0.62, body_scale: 0.76 })
+            }
+            Self::Neon => Some(FontTheme { display: 5002, body: 5003, display_scale: 0.8, body_scale: 1.12 }),
+            Self::C64 => Some(FontTheme { display: 5000, body: 5000, display_scale: 0.62, body_scale: 0.6 }),
+            _ => None,
+        }
+    }
+
+    /// The theme's own background pictures (GRADIENT_STYLES ids), the first is its default.
+    pub fn theme_art(self) -> &'static [&'static str] {
+        match self {
+            Self::Pixel => &["pixel-dusk", "pixel-lake", "pixel-morning", "pixel-night"],
+            Self::PixelLight => &["pixel-morning", "pixel-dusk", "pixel-lake"],
+            Self::Harvest => &["farm-morning", "farm-orchard", "farm-evening"],
+            Self::Neon => &["neon-city", "neon-alley", "neon-sunrise", "neon-frost", "neon-market"],
+            Self::C64 => &["c64-land", "c64-night", "c64-sea"],
+            _ => &[],
+        }
+    }
+
+    /// The filter the theme lays over background pictures and photos.
+    pub fn picture_filter(self) -> PictureFilter {
+        match self {
+            Self::Pixel | Self::PixelLight | Self::Harvest => PictureFilter::Pixel,
+            Self::Neon => PictureFilter::Neon,
+            Self::C64 => PictureFilter::C64,
+            _ => PictureFilter::None,
+        }
+    }
+}
+
+/// A theme's font files and how much smaller or larger they draw than Inter would.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FontTheme {
+    pub display: u16,
+    pub body: u16,
+    pub display_scale: f32,
+    pub body_scale: f32,
+}
+
+impl FontTheme {
+    /// The font id and drawn size for text Luma lays out at `size` px.
+    pub fn face(self, size: f32) -> (u16, f32) {
+        if size >= 32. {
+            (self.display, size * self.display_scale)
+        } else {
+            (self.body, size * self.body_scale)
+        }
+    }
+}
+
+/// How a theme changes background pictures: big pixels, 16 colours, or neon scanlines.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PictureFilter {
+    #[default]
+    None,
+    Pixel,
+    C64,
+    Neon,
+}
+
+/// A colour tone laid over background pictures.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PictureTone {
+    #[default]
+    Natural,
+    Mono,
+    Sepia,
+    Cool,
+    Warm,
+    Faded,
+    Vivid,
+    Golden,
+    #[serde(rename = "tealorange")]
+    TealOrange,
+}
+
+impl PictureTone {
+    pub const ALL: [Self; 9] = [
+        Self::Natural,
+        Self::Mono,
+        Self::Sepia,
+        Self::Cool,
+        Self::Warm,
+        Self::Faded,
+        Self::Vivid,
+        Self::Golden,
+        Self::TealOrange,
+    ];
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Natural => "toneNatural",
+            Self::Mono => "toneMono",
+            Self::Sepia => "toneSepia",
+            Self::Cool => "toneCool",
+            Self::Warm => "toneWarm",
+            Self::Faded => "toneFaded",
+            Self::Vivid => "toneVivid",
+            Self::Golden => "toneGolden",
+            Self::TealOrange => "toneTealOrange",
+        }
+    }
+    pub fn next(self) -> Self {
+        Self::ALL[(Self::ALL.iter().position(|t| *t == self).unwrap_or(0) + 1) % Self::ALL.len()]
+    }
+}
+
+/// How much the corners of a background picture darken.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Vignette {
+    #[default]
+    Off,
+    Low,
+    Medium,
+    Strong,
+}
+
+impl Vignette {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Low, Self::Medium, Self::Strong];
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Off => "stateOff",
+            Self::Low => "levelLow",
+            Self::Medium => "levelMedium",
+            Self::Strong => "levelStrong",
+        }
+    }
+    pub fn next(self) -> Self {
+        Self::ALL[(Self::ALL.iter().position(|v| *v == self).unwrap_or(0) + 1) % Self::ALL.len()]
+    }
+    /// Older settings saved the vignette on or off: on was today's Medium.
+    fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Saved {
+            Flag(bool),
+            Level(String),
+        }
+        Ok(match Saved::deserialize(deserializer)? {
+            Saved::Flag(true) => Self::Medium,
+            Saved::Flag(false) => Self::Off,
+            Saved::Level(level) => match level.as_str() {
+                "low" => Self::Low,
+                "medium" => Self::Medium,
+                "strong" => Self::Strong,
+                _ => Self::Off,
+            },
+        })
+    }
+}
+
+/// An effect over background pictures, beside the colour tone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PictureEffect {
+    #[default]
+    None,
+    Grain,
+    Scanlines,
+    Glow,
+}
+
+impl PictureEffect {
+    pub const ALL: [Self; 4] = [Self::None, Self::Grain, Self::Scanlines, Self::Glow];
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::None => "stateOff",
+            Self::Grain => "effectGrain",
+            Self::Scanlines => "effectScanlines",
+            Self::Glow => "effectGlow",
+        }
+    }
+    pub fn next(self) -> Self {
+        Self::ALL[(Self::ALL.iter().position(|e| *e == self).unwrap_or(0) + 1) % Self::ALL.len()]
+    }
+}
+
+/// Everything laid over a background picture when it loads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PictureLook {
+    pub theme: PictureFilter,
+    pub tone: PictureTone,
+    pub effect: PictureEffect,
+    pub vignette: Vignette,
+}
+
+impl PictureLook {
+    pub fn is_plain(self) -> bool {
+        self == Self::default()
     }
 }
 
@@ -954,6 +1264,7 @@ impl Default for Preferences {
             wallpaper_cycle: false,
             wallpaper_gradient: true,
             subtle_photo_gradient: false,
+            gradient_medium: false,
             wallpaper_changed: 0,
             wallpaper_random_start: false,
             wallpaper_source: WallpaperSource::default(),
@@ -966,6 +1277,13 @@ impl Default for Preferences {
             connect_widgets: true,
             slideshow_fade: 1,
             color_emoji: false,
+            notes_right: false,
+            theme_filter: true,
+            themed_icons: true,
+            wallpaper_vignette: Vignette::Off,
+            wallpaper_effect: PictureEffect::None,
+            text_size: 100,
+            wallpaper_tone: PictureTone::Natural,
             seen_version: String::new(),
             glass_frost: 15,
             gradient_style: DEFAULT_BACKGROUND.into(),
@@ -1253,6 +1571,19 @@ impl Preferences {
                 *size = value;
             }
             if !shown || self.can_place_widget(widget, position) {
+                return true;
+            }
+            // A size that does not fit where the widget is may fit a little up or left:
+            // the nearest free place, so a widget at the bottom can still grow to 4 × 4.
+            let nearest = (0..HOME_GRID_CELLS)
+                .filter_map(WidgetPosition::from_cell)
+                .filter(|other| self.can_place_widget(widget, *other))
+                .min_by_key(|other| {
+                    (i16::from(other.column) - i16::from(position.column)).abs()
+                        + (i16::from(other.row) - i16::from(position.row)).abs()
+                });
+            if let Some(nearest) = nearest {
+                self.set_widget_position(widget, nearest);
                 return true;
             }
         }

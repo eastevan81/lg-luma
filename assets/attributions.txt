@@ -58,6 +58,14 @@ Noto Sans SC and Noto Sans KR — Adobe and the Noto contributors, SIL Open Font
 https://github.com/notofonts/noto-cjk
 Full license: assets/font-cjk-license.txt.
 
+Theme fonts (Pixel, Neon City and C64 styles), each under the SIL Open Font License 1.1:
+Press Start 2P — CodeMan38 (The Press Start 2P Project Authors).
+Silkscreen — Jason Kottke (The Silkscreen Project Authors).
+Orbitron — Matt McInerney (The Orbitron Project Authors); Luma uses a fixed Black instance.
+Rajdhani — Indian Type Foundry.
+https://github.com/google/fonts
+Full licenses: assets/font-theme-license-*.txt.
+
 RUNTIME AND SUPPORT LIBRARIES
 
 SDL2 / SDL-webOS — SDL contributors and webOS port contributors, zlib license.

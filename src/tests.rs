@@ -536,6 +536,8 @@ fn home_relaunch_dismisses_recents_and_ignores_its_pending_reply() {
 
 fn scene(state: &State) -> view::Scene {
     let assets = view::Assets {
+        font_theme: Default::default(),
+            text_scale: Default::default(),
         root: PathBuf::new(),
         version: "test".into(),
         metrics: BTreeMap::new(),
@@ -597,10 +599,11 @@ fn widening_favorites_does_not_widen_apps_or_unclip_offscreen_rows() {
     assert!(state.hit_test(&controls, 40., 600.).is_none());
     assert!(state.hit_test(&controls, 1860., 600.).is_none());
     assert_eq!(
-        state.hit_test(&controls, 100., 1000.),
+        state.hit_test(&controls, 100., 800.),
         Some(Target::App("sample".into()))
     );
-    assert!(state.hit_test(&controls, 100., 1080.).is_none());
+    // Below the drawer's end, level with the settings menu, nothing is hit.
+    assert!(state.hit_test(&controls, 100., 1000.).is_none());
     assert_eq!(
         state.hit_test(&controls, 100., 600.),
         Some(Target::App("sample".into()))
@@ -772,6 +775,7 @@ fn asset_loading_and_unknown_app_cards_do_not_require_collected_artwork() {
             None,
         );
         state.open(1);
+        state.drawer_visibility = 1.;
         let scene = view::scene(&state, &assets, time::OffsetDateTime::UNIX_EPOCH);
         assert!(scene.draw.iter().any(|draw| matches!(draw,
             crate::renderer::Draw::TintedImage(path, ..) if path.ends_with("ui-icons/generic.lvec"))));
@@ -841,7 +845,8 @@ fn gallery_and_grid_navigation_scroll_to_keep_focus_visible() {
             .collect(),
     );
     state.open(2);
-    state.section = 1;
+    state.section = crate::state::PICTURES_SECTION;
+    state.subpage = Some(crate::state::Subpage::Gallery);
     state.focus = Target::Background(0);
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::Background(3));
@@ -857,8 +862,11 @@ fn gallery_and_grid_navigation_scroll_to_keep_focus_visible() {
     let viewport = state.backgrounds_viewport();
     assert!(control.rect.y >= viewport.y);
     assert!(control.rect.y + control.rect.h <= viewport.y + viewport.h);
+    // The gallery is a page of its own: Left at the edge stays, Back leaves.
     state.direction(Direction::Left, &controls(&state));
-    assert_eq!(state.focus, Target::Sidebar(1));
+    assert_eq!(state.focus, Target::Background(9));
+    state.back();
+    assert_eq!(state.focus, Target::Setting(crate::state::GALLERY_ROW));
     state.open(1);
     let last = state.apps().last().unwrap().id.clone();
     state.focus(Target::App(last), &controls(&state));
@@ -905,7 +913,8 @@ fn gallery_right_crosses_rows_in_gallery_order() {
             .collect(),
     );
     state.open(2);
-    state.section = 1;
+    state.section = crate::state::PICTURES_SECTION;
+    state.subpage = Some(crate::state::Subpage::Gallery);
     state.focus = Target::Background(2);
     state.direction(Direction::Right, &controls(&state));
     assert_eq!(state.focus, Target::Background(3));
@@ -986,9 +995,12 @@ fn greeting_and_forecast_sizes_change_and_join_into_one_card() {
     assert!(state.preferences.step_widget_size(HomeWidget::Forecast, true));
     assert_eq!(state.preferences.forecast_width, 5);
     assert_eq!(state.preferences.widget_span(HomeWidget::Forecast), (5, 1));
-    // The forecast sits right below: no taller greeting fits, so its height stays.
-    assert!(!state.preferences.step_widget_size(HomeWidget::Greeting, false));
-    assert_eq!(state.preferences.widget_span(HomeWidget::Greeting), (4, 1));
+    // The forecast sits right below: a taller greeting moves to the nearest free place.
+    assert!(state.preferences.step_widget_size(HomeWidget::Greeting, false));
+    assert_eq!(state.preferences.widget_span(HomeWidget::Greeting), (4, 2));
+    assert_eq!(state.preferences.greeting_position.row, 2);
+    state.preferences.greeting_height = 1;
+    state.preferences.greeting_position = crate::model::WidgetPosition { column: 0, row: 0 };
     // Narrower is fine.
     assert!(state.preferences.step_widget_size(HomeWidget::Greeting, true));
     assert_eq!(state.preferences.widget_span(HomeWidget::Greeting), (5, 1));
@@ -1265,7 +1277,8 @@ fn all_app_galleries_are_artwork_only_even_with_legacy_caption_preferences() {
             let caption = scene.draw.iter().any(
                 |draw| matches!(draw, crate::renderer::Draw::Text(value, ..) if value == "Netflix"),
             );
-            assert!(!caption, "Home={home}, Apps={apps}, page={page}");
+            // Settings › Apps names every app below its card, like the drawer.
+            assert_eq!(caption, page == 2, "Home={home}, Apps={apps}, page={page}");
             let card = scene
                 .controls
                 .iter()
@@ -1280,7 +1293,7 @@ fn all_app_galleries_are_artwork_only_even_with_legacy_caption_preferences() {
                 .unwrap();
             assert_eq!(
                 card.rect.h,
-                if page == 2 { 202.5 } else { 154.4 },
+                if page == 2 { 149. } else { 154.4 },
                 "Hidden captions must not reserve space"
             );
         }
@@ -1736,7 +1749,7 @@ fn delete_confirmation_defaults_to_cancel_and_back_restores_side_popup() {
             .all(|rect| rect.x > popup.x + popup.w - 80.)
     );
     assert!(
-        popup.w <= 600. && card.w == 360.,
+        popup.w <= 600. && card.w == 265.,
         "management keeps the gallery artwork and a compact action popup"
     );
     state.focus = Target::Option(2);
@@ -3120,12 +3133,13 @@ fn widgets_group_existing_settings_and_restore_each_parent_without_changing_pref
     }]);
     let saved = serde_json::to_value(&state.preferences).unwrap();
     state.open(2);
-    assert_eq!(SECTION_COUNT, 7);
+    assert_eq!(SECTION_COUNT, 8);
     assert!(
         !controls(&state)
             .iter()
             .any(|control| control.target == Target::Setting(6))
     );
+    state.direction(Direction::Down, &controls(&state));
     state.direction(Direction::Down, &controls(&state));
     state.direction(Direction::Down, &controls(&state));
     state.direction(Direction::Down, &controls(&state));
@@ -3207,7 +3221,7 @@ fn widgets_are_localized_without_legacy_sidebar_entries() {
                 .iter()
                 .filter(|c| matches!(c.target, Target::Sidebar(_)))
                 .count(),
-            7
+            8
         );
         assert_eq!(
             page.controls
@@ -3284,9 +3298,9 @@ fn settings_lists_keep_bottom_padding_for_remote_and_wheel_scrolling() {
                     .collect(),
             );
         }
-        state.section = if backgrounds { 1 } else { 0 };
+        state.section = if backgrounds { crate::state::PICTURES_SECTION } else { 0 };
         state.subpage = if backgrounds {
-            None
+            Some(Subpage::Gallery)
         } else {
             Some(Subpage::Language)
         };
@@ -4387,7 +4401,7 @@ fn nas_browser_opens_folders_ticks_pictures_and_goes_back_up() {
     use crate::state::Subpage;
     let mut state = ready();
     state.open(2);
-    state.section = 1;
+    state.section = crate::state::PICTURES_SECTION;
     state.preferences.webdav.url = "http://192.0.2.10:5005/home/".into();
     state.nas_catalog = Some(Ok(crate::webdav::Catalog {
         folders: vec!["Photos/".into(), "Photos/Pictures/".into()],
@@ -4401,8 +4415,8 @@ fn nas_browser_opens_folders_ticks_pictures_and_goes_back_up() {
     state
         .nas_previews
         .insert("Sunset.png".into(), "previews/sunset.jpg".into());
-    // Backgrounds: Default colour › down › Select pictures.
-    state.focus = Target::BackgroundColour;
+    // Pictures: Gallery › down › NAS folders.
+    state.focus = Target::Setting(crate::state::GALLERY_ROW);
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::NasBrowse);
     assert!(
@@ -4499,9 +4513,9 @@ fn backgrounds_rows_colour_and_fit() {
         state.direction(Direction::Down, &controls(&state));
         assert_eq!(state.focus, target);
     }
-    // No gallery yet: Down stays on the last row.
+    // Down stays on the last row: the gallery is under Pictures now.
     state.direction(Direction::Down, &controls(&state));
-    assert_eq!(state.focus, Target::UploadWallpaper);
+    assert_eq!(state.focus, Target::BackgroundColour);
     state.focus = Target::BackgroundColour;
     // OK opens the colour page: moving previews, Back restores, OK keeps.
     assert_eq!(state.colour_index(), 0);
@@ -4557,7 +4571,7 @@ fn backgrounds_rows_colour_and_fit() {
 fn refresh_nas_forgets_missing_folders_and_kept_pictures_fill_the_gallery() {
     let mut state = ready();
     state.open(2);
-    state.section = 1;
+    state.section = crate::state::PICTURES_SECTION;
     state.preferences.webdav.url = "http://192.0.2.10:5005/home/".into();
     state.preferences.wallpaper_source = crate::model::WallpaperSource::Nas;
     state.preferences.nas_selection = vec!["Old/".into(), "New/".into(), "Gone.jpg".into()];
@@ -4598,8 +4612,10 @@ fn refresh_nas_forgets_missing_folders_and_kept_pictures_fill_the_gallery() {
         state.gallery_targets(),
         vec![Target::Cached(0), Target::Cached(1)]
     );
-    state.focus = Target::UploadWallpaper;
-    state.direction(Direction::Down, &controls(&state));
+    // Pictures › Gallery opens on the first picture.
+    state.focus = Target::Setting(crate::state::GALLERY_ROW);
+    assert!(state.activate().is_empty());
+    assert_eq!(state.subpage, Some(crate::state::Subpage::Gallery));
     assert_eq!(state.focus, Target::Cached(0));
     state.direction(Direction::Right, &controls(&state));
     assert_eq!(state.focus, Target::Cached(1));
@@ -4617,8 +4633,8 @@ fn refresh_nas_forgets_missing_folders_and_kept_pictures_fill_the_gallery() {
         "New/a.jpg".into(),
     )]);
     assert_eq!(state.focus, Target::Cached(0));
-    state.direction(Direction::Up, &controls(&state));
-    assert_eq!(state.focus, Target::UploadWallpaper);
+    state.back();
+    assert_eq!(state.focus, Target::Setting(crate::state::GALLERY_ROW));
 }
 
 #[test]
@@ -4740,6 +4756,47 @@ fn forecast_widget_shows_five_days_with_wind_in_metres_per_second() {
     }
     assert!(texts.iter().any(|text| text.starts_with("21")));
     assert!(texts.iter().any(|text| text.starts_with("-3")));
+}
+
+#[test]
+fn themes_bring_their_art_fonts_and_frames_and_leaving_them_restores_midnight() {
+    use crate::model::{PictureFilter, UiStyle};
+    use crate::state::{STYLE_ROW, Subpage};
+    let mut state = ready();
+    state.open(2);
+    state.section = crate::state::APPEARANCE_SECTION;
+    state.focus = Target::Setting(STYLE_ROW);
+    state.activate();
+    let pixel = UiStyle::ALL.iter().position(|s| *s == UiStyle::Pixel).unwrap();
+    state.focus = Target::Choice(pixel);
+    assert_eq!(state.activate(), vec![Effect::Save]);
+    assert_eq!(state.preferences.ui_style, UiStyle::Pixel);
+    assert_eq!(state.preferences.gradient_style, "pixel-dusk");
+    assert!(UiStyle::Pixel.theme_fonts().is_some());
+    assert_eq!(UiStyle::Pixel.picture_filter(), PictureFilter::Pixel);
+    assert_eq!(UiStyle::Glass.picture_filter(), PictureFilter::None);
+    // Each theme art is a built-in background.
+    for style in UiStyle::ALL {
+        for art in style.theme_art() {
+            assert!(crate::model::GRADIENT_STYLES.iter().any(|(id, _)| id == art), "{art}");
+        }
+    }
+    // Widget cards are the theme's own panels, never joined glass.
+    state.open(0);
+    state.preferences.widget_shadow = crate::model::WidgetShadow::Card;
+    state.preferences.connect_widgets = true;
+    assert!(!scene(&state).draw.iter().any(|draw| matches!(
+        draw,
+        crate::renderer::Draw::Glass(..) | crate::renderer::Draw::GlassPart(..)
+    )));
+    // Back to Glass: the theme's picture gives way to Midnight.
+    state.open(2);
+    state.section = crate::state::APPEARANCE_SECTION;
+    state.subpage = Some(Subpage::Style(UiStyle::Pixel));
+    state.focus = Target::Choice(0);
+    state.activate();
+    assert_eq!(state.preferences.ui_style, UiStyle::Glass);
+    assert_eq!(state.preferences.gradient_style, "midnight");
 }
 
 #[test]
@@ -4925,4 +4982,163 @@ fn patch_notes_show_once_after_an_update_and_ok_closes_them() {
     assert_eq!(state.preferences.seen_version, current);
     state.check_patch_notes(false);
     assert!(state.patch_notes.is_none());
+}
+
+#[test]
+fn left_moves_along_colour_rows_and_leaves_only_from_the_first_colour() {
+    use crate::state::{COLOUR_COLUMNS, Group};
+    let mut state = ready();
+    state.open(2);
+    state.section = crate::state::APPEARANCE_SECTION;
+    state.focus = Target::Group(Group::Accent);
+    state.activate();
+    for direction in [Direction::Right, Direction::Right, Direction::Down, Direction::Right] {
+        state.direction(direction, &controls(&state));
+    }
+    let row = crate::appearance::SOLIDS.len() + 1;
+    assert_eq!(state.focus, Target::Accent(row + 3));
+    for step in 1..=3 {
+        state.direction(Direction::Left, &controls(&state));
+        assert_eq!(state.focus, Target::Accent(row + 3 - step));
+    }
+    state.direction(Direction::Left, &controls(&state));
+    assert_eq!(state.subpage, None);
+    // The Default colour grid the same way.
+    state.section = 1;
+    state.focus = Target::BackgroundColour;
+    state.activate();
+    state.focus = Target::Colour(COLOUR_COLUMNS + 2);
+    state.direction(Direction::Left, &controls(&state));
+    assert_eq!(state.focus, Target::Colour(COLOUR_COLUMNS + 1));
+}
+
+#[test]
+fn themes_frame_joined_widgets_once_and_menus_and_tips_follow_the_theme() {
+    use crate::model::UiStyle;
+    use crate::renderer::Draw;
+    let mut state = ready();
+    // The clock menu draws no glass in a theme.
+    for style in [UiStyle::Pixel, UiStyle::Neon, UiStyle::C64] {
+        state.preferences.ui_style = style;
+        state.open(0);
+        state.overlay = Some(crate::state::Overlay::Settings);
+        state.focus = Target::LumaSettings;
+        assert!(!scene(&state).draw.iter().any(|draw| matches!(draw, Draw::Glass(..))), "{style:?}");
+        state.overlay = None;
+    }
+    // A tooltip shows once the remote has rested on a row that has one.
+    state.preferences.ui_style = UiStyle::Glass;
+    state.open(2);
+    state.section = 1;
+    state.focus = Target::BackgroundColour;
+    let tip = state.preferences.language.t("gradientStyleTip").to_owned();
+    let has_tip = |state: &State| {
+        scene(state).draw.iter().any(|draw| matches!(draw, Draw::Text(text, ..) if *text == tip))
+    };
+    assert!(!has_tip(&state));
+    state.tip_shown = true;
+    assert!(has_tip(&state));
+    // Text size steps through 80 to 150 %.
+    state.subpage = Some(crate::state::Subpage::Group(crate::state::Group::Display));
+    state.focus = Target::Setting(crate::state::TEXT_SIZE_ROW);
+    state.activate();
+    assert_eq!(state.preferences.text_size, 105);
+    // Background filters: vignette and tone.
+    state.subpage = Some(crate::state::Subpage::Group(crate::state::Group::BackgroundFilters));
+    state.focus = Target::Setting(crate::state::VIGNETTE_ROW);
+    state.activate();
+    assert_eq!(state.preferences.wallpaper_vignette, crate::model::Vignette::Low);
+    state.focus = Target::Setting(crate::state::TONE_ROW);
+    state.activate();
+    assert_eq!(state.preferences.wallpaper_tone, crate::model::PictureTone::Mono);
+    // The C64 theme prints its lines and a border.
+    state.preferences.ui_style = UiStyle::C64;
+    state.subpage = None;
+    let draws = scene(&state).draw;
+    assert!(draws.iter().any(|draw| matches!(draw, Draw::Text(text, ..) if text.starts_with("LOAD \""))));
+}
+
+#[test]
+fn plain_colour_shows_no_picture_and_never_picks_one() {
+    use crate::model::{UiStyle, WallpaperSource};
+    use crate::renderer::Draw;
+    let mut state = ready();
+    state.preferences.ui_style = UiStyle::C64;
+    state.preferences.wallpaper_source = WallpaperSource::Colour;
+    state.preferences.webdav.url = "http://192.0.2.10:5005/home/".into();
+    // No new picture, from the TV or the NAS.
+    let before = state.preferences.background.clone();
+    assert!(state.pick_wallpaper(1).is_empty());
+    assert_eq!(state.preferences.background, before);
+    // The screen is the theme's own blue, with no full screen picture.
+    let drawn = scene(&state).draw;
+    assert!(matches!(drawn.first(), Some(Draw::Shape(rect, _, _, color))
+        if rect.w == 1920. && (color[2] - 0x8d as f32 / 255.).abs() < 0.01));
+    assert!(!drawn.iter().any(|draw| matches!(draw, Draw::Image(_, rect, ..) if rect.w == 1920.)));
+}
+
+#[test]
+fn theme_art_steps_through_the_themes_own_pictures_and_old_vignettes_read_as_medium() {
+    use crate::model::{Preferences, UiStyle, Vignette, WallpaperSource};
+    let mut state = ready();
+    state.preferences.ui_style = UiStyle::Harvest;
+    state.preferences.wallpaper_source = WallpaperSource::Theme;
+    state.preferences.gradient_style = "farm-morning".into();
+    let mut seen = vec![];
+    for now in 1..=3 {
+        state.pick_wallpaper(now);
+        seen.push(state.preferences.gradient_style.clone());
+    }
+    assert_eq!(seen, ["farm-orchard", "farm-evening", "farm-morning"]);
+    // Every theme picture is a built-in background.
+    for style in UiStyle::ALL {
+        for art in style.theme_art() {
+            assert!(crate::model::GRADIENT_STYLES.iter().any(|(id, _)| id == art), "{art}");
+        }
+    }
+    // Pixel Light and Harvest are pixel themes with their own colours.
+    let light = UiStyle::PixelLight.pixel_palette().unwrap();
+    assert_ne!(light.panel, UiStyle::Pixel.pixel_palette().unwrap().panel);
+    assert!(UiStyle::Harvest.theme_fonts().is_some());
+    // Settings saved when the vignette was on or off.
+    let on: Preferences = serde_json::from_str(r#"{"wallpaper_vignette": true}"#).unwrap();
+    assert_eq!(on.wallpaper_vignette, Vignette::Medium);
+    let off: Preferences = serde_json::from_str(r#"{"wallpaper_vignette": false}"#).unwrap();
+    assert_eq!(off.wallpaper_vignette, Vignette::Off);
+    let strong: Preferences = serde_json::from_str(r#"{"wallpaper_vignette": "strong"}"#).unwrap();
+    assert_eq!(strong.wallpaper_vignette, Vignette::Strong);
+}
+
+#[test]
+fn themes_draw_the_main_apps_with_their_own_icons_unless_switched_off() {
+    use crate::model::UiStyle;
+    use crate::renderer::Draw;
+    let mut state = ready();
+    state.inventory.apps = vec![
+        App::new("netflix", "Netflix"),
+        App::new("org.xbmc.kodi", "Kodi"),
+        App::new("com.example.regional", "Regional App"),
+    ];
+    state.preferences.favorites = Some(state.inventory.apps.iter().map(|app| app.id.clone()).collect());
+    let icons = |state: &State| -> Vec<String> {
+        scene(state)
+            .draw
+            .iter()
+            .filter_map(|draw| match draw {
+                Draw::Image(path, ..) if path.contains("theme-icons/") => {
+                    Some(path.rsplit('/').next().unwrap().to_owned())
+                }
+                _ => None,
+            })
+            .collect()
+    };
+    // Glass keeps every app's own icon.
+    assert!(icons(&state).is_empty());
+    state.preferences.ui_style = UiStyle::C64;
+    let drawn = icons(&state);
+    assert!(drawn.contains(&"c64-netflix.png".to_owned()), "{drawn:?}");
+    assert!(drawn.contains(&"c64-kodi.png".to_owned()), "{drawn:?}");
+    assert_eq!(drawn.len(), 2, "an app without a drawn icon keeps its own");
+    state.preferences.themed_icons = false;
+    assert!(icons(&state).is_empty());
 }

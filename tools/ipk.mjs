@@ -80,12 +80,12 @@ export function normalizeAndVerifyPackage(bytes, manifest) {
       (file) =>
         file.type !== '5' &&
         /\/assets\/(?:wallpapers|thumbnails)\//.test(file.name) &&
-        !/^(?:midnight|ocean|forest|aurora|sky|plum|rose|wine|ember|sunset|gold|sand|slate|graphite)(?:-plain)?(?:@2x)?\.(?:jpg|glass\.png)$/.test(
+        !/^(?:midnight|ocean|forest|aurora|sky|plum|rose|wine|ember|sunset|gold|sand|slate|graphite|(?:pixel|neon|c64|farm)-[a-z]+)(?:-plain)?(?:@2x)?\.(?:jpg|glass\.png)$/.test(
           file.name.split('/').at(-1),
         ),
     )
   )
-    throw new Error('The IPK must only bundle the built-in gradient wallpaper assets.');
+    throw new Error('The IPK must only bundle the built-in gradient and theme wallpaper assets.');
   const vectorManifest = owned.find((file) => file.name.endsWith('/assets/vector-artwork.json'));
   const vectorAssets = vectorManifest && JSON.parse(vectorManifest.data.toString());
   if (
@@ -119,6 +119,10 @@ export function normalizeAndVerifyPackage(bytes, manifest) {
     'assets/font-cjk-500.ttf',
     'assets/font-kr-400.ttf',
     'assets/font-kr-500.ttf',
+    ...[0, 1, 2, 3].map((index) => `assets/font-theme-${index}.ttf`),
+    ...['pressstart2p', 'silkscreen', 'orbitron', 'rajdhani'].map(
+      (family) => `assets/font-theme-license-${family}.txt`,
+    ),
     'assets/wallpapers/midnight.jpg',
     'assets/wallpapers/midnight-plain.jpg',
     'assets/wallpapers/midnight.glass.png',

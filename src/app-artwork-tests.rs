@@ -562,6 +562,8 @@ fn grid_and_options_use_matching_adaptive_hearts_without_a_backing_circle() {
     use crate::{renderer::Draw, state::Target};
     for (pixel, expected) in [([255; 4], [0., 0., 0., 1.]), ([0, 0, 0, 255], [1.; 4])] {
         let assets = crate::view::Assets {
+            font_theme: Default::default(),
+            text_scale: Default::default(),
             root: PathBuf::new(),
             version: "test".into(),
             metrics: Default::default(),
@@ -625,6 +627,8 @@ fn grid_and_options_use_matching_adaptive_hearts_without_a_backing_circle() {
 #[test]
 fn visible_cards_switch_from_fallback_to_a_single_composited_installed_surface() {
     let assets = crate::view::Assets {
+        font_theme: Default::default(),
+            text_scale: Default::default(),
         root: PathBuf::new(),
         version: "test".into(),
         metrics: Default::default(),

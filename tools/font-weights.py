@@ -71,4 +71,19 @@ cjk = fallback(sys.argv[2],
 hangul = fallback(sys.argv[3], is_hangul, "Luma KR", "font-kr")
 for weight in (400, 500):
     metrics[f"fallback-{weight}"] = advance_ranges({**cjk[weight], **hangul[weight]})
+# Theme fonts (Settings › Appearance › Style): fixed instances, measured like Inter.
+if len(sys.argv) > 4:
+    themes = Path(sys.argv[4])
+    for index, (file, weight) in enumerate([("PressStart2P-Regular.ttf", None),
+                                            ("Silkscreen-Regular.ttf", None),
+                                            ("Orbitron-Variable.ttf", 900),
+                                            ("Rajdhani-Bold.ttf", None)]):
+        theme = TTFont(themes / file)
+        if weight is not None and "fvar" in theme:
+            theme = instantiateVariableFont(theme, {"wght": weight}, inplace=False)
+        theme.save(directory / f"font-theme-{index}.ttf")
+        units = theme["head"].unitsPerEm
+        advances = theme["hmtx"].metrics
+        metrics[f"theme-{index}"] = {chr(cp): advances[glyph][0] / units
+                                     for cp, glyph in theme.getBestCmap().items()}
 (directory / "font-metrics.json").write_text(json.dumps(metrics, ensure_ascii=False, separators=(",", ":")), encoding="utf8")

@@ -27,6 +27,7 @@ mod input_refresh;
 #[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
 mod luna;
 mod model;
+mod picture_filter;
 mod phone_link;
 mod platform;
 mod preload;
@@ -777,18 +778,22 @@ fn phone_link_tick(
     }
     if state.home_assistant_toggle {
         state.home_assistant_toggle = false;
+        // Off keeps the key: switched on again, Home Assistant's saved address still works.
         if state.phone.home_assistant.is_empty() {
             match phone_link::new_token() {
-                Ok(key) => state.phone.home_assistant = key,
+                Ok(key) => {
+                    state.phone.home_assistant = key;
+                    state.phone.home_assistant_off = false;
+                }
                 Err(error) => eprintln!("Luma phone link: {error}"),
             }
         } else {
-            state.phone.home_assistant.clear();
+            state.phone.home_assistant_off = !state.phone.home_assistant_off;
         }
         state.phone_changed = true;
         state.dirty = true;
     }
-    service.set_home_assistant(&state.phone.home_assistant);
+    service.set_home_assistant(state.phone.home_assistant_key());
     if state.preferences.phone_link && !state.phone.token.is_empty() {
         if !service.running() || state.phone_link.is_none() {
             service.stop();
@@ -1540,6 +1545,9 @@ fn run() -> Result<(), String> {
     // A key that ended the slideshow: its release is ignored too.
     let mut swallowed_key: Option<Option<sdl2::keyboard::Keycode>> = None;
     let mut screen_saver = screensaver::Holder::default();
+    if webos {
+        screen_saver.start();
+    }
     // SDL starts text input during video init. Keep it off until Luma's keyboard opens: on
     // webOS 4 some remote keys otherwise arrive as TEXTINPUT with invalid UTF-8, and sdl2
     // panics converting them ("Invalid TextInput string") before Luma sees the event.
@@ -2840,6 +2848,20 @@ fn run() -> Result<(), String> {
             let compose_ms = compose_started.elapsed().as_secs_f64() * 1000.;
             let (width, height) = window.drawable_size();
             renderer.set_color_emoji(state.preferences.color_emoji);
+            let fonts_changed = renderer.set_font_theme(
+                state.preferences.ui_style.theme_fonts(),
+                crate::view::text_scale(&state.preferences),
+            );
+            let look_changed = renderer.set_picture_look(crate::model::PictureLook {
+                theme: if state.preferences.theme_filter {
+                    state.preferences.ui_style.picture_filter()
+                } else {
+                    crate::model::PictureFilter::None
+                },
+                tone: state.preferences.wallpaper_tone,
+                effect: state.preferences.wallpaper_effect,
+                vignette: state.preferences.wallpaper_vignette,
+            });
             if width > 0 && height > 0 {
                 if final_frame && let Some(path) = &options.screenshot {
                     captured = Some(renderer.capture(
@@ -2849,7 +2871,7 @@ fn run() -> Result<(), String> {
                     )?);
                 }
                 let damage = partial.as_ref().and_then(|partial| {
-                    if last_drawable != Some(Size::new(width, height)) {
+                    if last_drawable != Some(Size::new(width, height)) || fonts_changed || look_changed {
                         damage_tracker.reset();
                     }
                     let clip_padding = 2. * (1920. / width as f32).max(1080. / height as f32);

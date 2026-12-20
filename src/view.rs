@@ -43,6 +43,10 @@ pub struct Assets {
     pub version: String,
     pub metrics: BTreeMap<String, crate::font_metrics::Advances>,
     pub artwork: crate::app_artwork::Service,
+    /// The style's theme fonts, set for each scene: text is measured in them.
+    pub font_theme: std::cell::Cell<Option<crate::model::FontTheme>>,
+    /// The chosen text size as a factor (0 counts as 1).
+    pub text_scale: std::cell::Cell<f32>,
 }
 /// The chosen colour style of the built-in background (a bundled one).
 fn gradient_style(state: &State) -> &str {
@@ -86,6 +90,8 @@ impl Assets {
             version,
             metrics,
             artwork: crate::app_artwork::Service::new(webos),
+            font_theme: std::cell::Cell::new(None),
+            text_scale: std::cell::Cell::new(1.),
         })
     }
     fn path(&self, path: impl AsRef<Path>) -> String {
@@ -134,11 +140,7 @@ impl Assets {
     }
 
     fn width(&self, value: &str, style: TextStyle) -> f32 {
-        let key = format!(
-            "{}{}",
-            if style.size >= 32. { "display-" } else { "" },
-            style.weight
-        );
+        let (key, scale) = self.measure_face(style);
         let advances = self.metrics.get(&key);
         let fallback = self.metrics.get(if style.weight >= 500 {
             "fallback-500"
@@ -155,8 +157,27 @@ impl Assets {
                     .unwrap_or_else(|| default_advance(c))
                     + style.tracking)
                     * style.size
+                    * scale
             })
             .sum()
+    }
+
+    /// The metrics a style is measured with, and how much the theme font scales it.
+    fn measure_face(&self, style: TextStyle) -> (String, f32) {
+        let scale = match self.text_scale.get() {
+            k if k > 0. => k,
+            _ => 1.,
+        };
+        match self.font_theme.get() {
+            Some(theme) => {
+                let (id, size) = theme.face(style.size);
+                (format!("theme-{}", id - 5000), scale * size / style.size.max(0.001))
+            }
+            None => (
+                format!("{}{}", if style.size >= 32. { "display-" } else { "" }, style.weight),
+                scale,
+            ),
+        }
     }
 
     fn fit_text(&self, value: &str, mut style: TextStyle, width: f32) -> TextStyle {
@@ -191,11 +212,7 @@ impl Assets {
     }
 
     fn lines(&self, value: &str, style: TextStyle, width: f32) -> usize {
-        let key = format!(
-            "{}{}",
-            if style.size >= 32. { "display-" } else { "" },
-            style.weight
-        );
+        let (key, scale) = self.measure_face(style);
         let advances = self.metrics.get(&key);
         let fallback = self.metrics.get(if style.weight >= 500 {
             "fallback-500"
@@ -210,6 +227,7 @@ impl Assets {
                 .unwrap_or_else(|| default_advance(c))
                 + style.tracking)
                 * style.size
+                * scale
         };
         let mut lines = 1;
         let mut used = 0.;
@@ -245,6 +263,8 @@ pub struct Scene {
     nav: Option<(u32, u32)>,
     focus_accent: Option<(u32, u32)>,
     style: crate::model::UiStyle,
+    /// Whether a theme draws the main apps with its own icons.
+    themed_icons: bool,
 }
 impl Scene {
     /// A panel: Luma's glass, or the flat surface of the chosen style.
@@ -266,9 +286,87 @@ impl Scene {
                 self.shape(rect, radius, c(0x000000, 0.94));
                 self.border(rect, radius, 2., c(0xffffff, 0.9));
             }
+            UiStyle::Pixel | UiStyle::PixelLight | UiStyle::Harvest | UiStyle::Neon | UiStyle::C64 => {
+                self.theme_panels(&[rect], &[], false)
+            }
+        }
+    }
+
+    /// Whether the style is one of the themes with its own fonts, frames and art.
+    fn is_theme(&self) -> bool {
+        self.style.theme_fonts().is_some()
+    }
+
+    /// A corner radius, or square corners in a theme.
+    fn corner(&self, radius: f32) -> f32 {
+        if self.is_theme() { 0. } else { radius }
+    }
+
+    /// Theme panels: `pieces` that meet at `joints` (first, second, vertical) share one
+    /// outline, as joined glass does. Nothing is drawn outside a pixel frame's steps.
+    /// A theme's panel look: fill, frame colour, frame width and whether corners step.
+    fn theme_look(&self, focused: bool) -> (Color, Color, f32, bool) {
+        use crate::model::UiStyle;
+        if let Some(p) = self.style.pixel_palette() {
+            // Frames in the focus colour's family; the focused row filled and framed lighter.
+            return (
+                c(if focused { p.focus } else { p.panel }, if focused { 1. } else { 0.94 }),
+                c(if focused { p.focus_frame } else { p.frame }, 1.),
+                6.,
+                true,
+            );
+        }
+        match self.style {
+            UiStyle::Neon => (c(0x07040f, 0.82), c(0x00d8e6, 1.), 2., false),
+            _ => (c(0x40318d, 0.97), c(0x8a7fe6, 1.), 4., false),
+        }
+    }
+
+    /// Only the frame of a theme panel, round a picture say.
+    fn theme_frame(&mut self, rect: Rect) {
+        let (_, frame, width, step) = self.theme_look(false);
+        for strip in theme_outline(&[rect], &[], width, step).strips {
+            self.shape(snap(&strip), 0., frame);
+        }
+    }
+
+    fn theme_panels(&mut self, pieces: &[Rect], joints: &[(usize, usize, bool)], focused: bool) {
+        use crate::model::UiStyle;
+        let (fill, frame, width, step) = self.theme_look(focused);
+        let outline = theme_outline(pieces, joints, width, step);
+        if let Some(p) = self.style.pixel_palette() {
+            for rect in &outline.fill {
+                self.shape(Rect::new(rect.x + 8., rect.y + 8., rect.w, rect.h), 0., c(p.shadow, 0.85));
+            }
+        }
+        for rect in &outline.fill {
+            self.shape(*rect, 0., fill);
+        }
+        // Lines on whole pixels, opaque: a line between two pixels is smoothed into a thinner,
+        // fainter one, so a frame looked heavier on one side than on the other.
+        for rect in &outline.strips {
+            self.shape(snap(rect), 0., frame);
+        }
+        if self.style == UiStyle::Neon {
+            // A yellow tab on the top edge, as on a HUD panel.
+            for piece in &outline.tabs {
+                let tab = Rect::new(piece.x + 14., piece.y - 2., (piece.w * 0.18).min(64.), 4.);
+                self.shape(tab, 0., c(0xfcee0a, 1.));
+            }
+        }
+    }
+
+    /// A pixel frame of `width` inside `rect`, with stepped corners.
+    fn pixel_frame(&mut self, rect: Rect, width: f32, color: Color) {
+        for strip in theme_outline(&[rect], &[], width, true).strips {
+            self.shape(strip, 0., color);
         }
     }
     fn modal_surface(&mut self, rect: Rect, radius: f32) {
+        if self.is_theme() {
+            self.glass(rect, radius);
+            return;
+        }
         self.draw.push(Draw::RoundedGradient(
             rect,
             radius,
@@ -284,6 +382,7 @@ impl Scene {
             nav: None,
             focus_accent: None,
             style: crate::model::UiStyle::Glass,
+            themed_icons: false,
         }
     }
     fn with_accent(state: &State) -> Self {
@@ -291,7 +390,23 @@ impl Scene {
         scene.nav = state.preferences.accent.nav_colors();
         scene.focus_accent = state.preferences.accent.focus_colors();
         scene.style = state.preferences.ui_style;
+        scene.themed_icons = state.preferences.themed_icons;
         scene
+    }
+
+    /// The theme's own drawn icon of `app`, when the theme has one and it is switched on.
+    fn themed_icon(&self, assets: &Assets, app: &App) -> Option<String> {
+        use crate::model::UiStyle;
+        let prefix = match self.style {
+            UiStyle::Pixel | UiStyle::PixelLight | UiStyle::Harvest => "pixel",
+            UiStyle::Neon => "neon",
+            UiStyle::C64 => "c64",
+            _ => return None,
+        };
+        if !self.themed_icons {
+            return None;
+        }
+        themed_icon_name(app).map(|name| assets.path(format!("theme-icons/{prefix}-{name}.png")))
     }
     /// The surface of a focused pill or row: Luma's bright glass, or the accent.
     fn focused_surface(&mut self, rect: Rect, radius: f32) {
@@ -325,6 +440,20 @@ impl Scene {
                 self.shape(rect, radius, c(0xffd600, 1.));
                 return;
             }
+            UiStyle::Pixel | UiStyle::PixelLight | UiStyle::Harvest => {
+                self.theme_panels(&[rect], &[], true);
+                return;
+            }
+            UiStyle::Neon => {
+                self.draw.push(Draw::Shadow(rect, 2., 26., c(0xfcee0a, 0.45)));
+                self.shape(rect, 2., c(0xfcee0a, 1.));
+                return;
+            }
+            UiStyle::C64 => {
+                // Reverse video: light blue box, dark blue letters.
+                self.shape(rect, 0., c(0xa59cf0, 1.));
+                return;
+            }
         }
         if let Some((a, b)) = self.nav {
             self.draw
@@ -340,6 +469,11 @@ impl Scene {
         match self.style {
             UiStyle::Tiles | UiStyle::Minimal => return c(0xffffff, 1.),
             UiStyle::Contrast => return c(0x000000, 1.),
+            UiStyle::Pixel | UiStyle::PixelLight | UiStyle::Harvest => {
+                return c(self.style.pixel_palette().map_or(0x1b1038, |p| p.focus_ink), 1.)
+            }
+            UiStyle::Neon => return c(0x07040f, 1.),
+            UiStyle::C64 => return c(0x40318d, 1.),
             UiStyle::Tonal if self.nav.is_none() => return c(0x0b1d3a, 1.),
             _ => {}
         }
@@ -419,6 +553,22 @@ impl Scene {
                 self.border(rect.inset(-5.), radius + 5., 5., c(0xffd600, 1.));
                 return;
             }
+            UiStyle::Pixel | UiStyle::PixelLight | UiStyle::Harvest => {
+                let ring = self.style.pixel_palette().map_or(0xffffff, |p| p.focus_frame);
+                self.pixel_frame(rect.inset(-10.), 6., c(ring, 1.));
+                return;
+            }
+            UiStyle::Neon => {
+                // A bright line and a faint second one outside it: a glow that never tints
+                // what it frames.
+                self.border(rect.inset(-4.), 2., 3., c(0xfcee0a, 1.));
+                self.border(rect.inset(-9.), 4., 2., c(0xfcee0a, 0.35));
+                return;
+            }
+            UiStyle::C64 => {
+                self.border(rect.inset(-6.), 0., 6., c(0xa59cf0, 1.));
+                return;
+            }
         }
         if let Some((a, b)) = self.focus_accent {
             self.draw.push(Draw::DiagonalShape(
@@ -455,7 +605,16 @@ impl Scene {
         } else {
             self.glass(rect, rect.h / 2.);
             if selected {
-                self.shape(rect, rect.h / 2., c(0xffffff, 0.08));
+                use crate::model::UiStyle;
+                match self.style {
+                    UiStyle::Pixel | UiStyle::PixelLight | UiStyle::Harvest => {
+                        let tint = self.style.pixel_palette().map_or(0xffd23f, |p| p.focus);
+                        self.shape(rect.inset(6.), 0., c(tint, 0.22))
+                    }
+                    UiStyle::Neon => self.shape(rect, 2., c(0x00f0ff, 0.16)),
+                    UiStyle::C64 => self.shape(rect.inset(4.), 0., c(0x8a7fe6, 0.45)),
+                    _ => self.shape(rect, rect.h / 2., c(0xffffff, 0.08)),
+                }
             }
         }
     }
@@ -715,8 +874,179 @@ pub fn recents_replaces_page(state: &State) -> bool {
     state.recents_open() && state.recents.visibility == 1.
 }
 
+/// The chosen text size as a factor for the renderer and for measuring.
+pub fn text_scale(preferences: &crate::model::Preferences) -> f32 {
+    f32::from(preferences.text_size.clamp(80, 150)) / 100.
+}
+
+/// What the focused settings row does, where its title alone may not say it.
+fn tip_key(state: &State) -> Option<&'static str> {
+    use crate::state::{
+        ACCENT_FOCUS_ROW, ACCENT_HEADLINE_ROW, ACCENT_NAV_ROW, SLIDE_CLOCK_ROW, SLIDE_INTERVAL_ROW,
+        SLIDE_NAME_ROW, SLIDE_SPEED_ROW, SLIDE_TRANSITION_ROW, STYLE_ROW, TV_INPUT_ROW,
+        WIDGET_SHADOW_ROW,
+    };
+    let group = match &state.subpage {
+        Some(Subpage::Group(group)) => Some(*group),
+        _ => None,
+    };
+    Some(match (&state.focus, group) {
+        (Target::Group(Group::Accent), _) => "accentColourTip",
+        (Target::Group(Group::WidgetLook), _) => "widgetLookTip",
+        (Target::Group(Group::Slideshow), _) => "slideshowGroupTip",
+        (Target::Setting(ACCENT_FOCUS_ROW), _) => "accentFocusTip",
+        (Target::Setting(ACCENT_NAV_ROW), _) => "accentButtonsTip",
+        (Target::Setting(ACCENT_HEADLINE_ROW), _) => "accentHeadlineTip",
+        (Target::Setting(WIDGET_SHADOW_ROW), _) => "widgetShadowTip",
+        (Target::Setting(STYLE_ROW), None) => "styleTip",
+        (Target::Setting(crate::state::TEXT_SIZE_ROW), None) => "textSizeHint",
+        (Target::Setting(crate::state::RESOLUTION_ROW), None) => "resolutionHint",
+        (Target::Setting(7), Some(Group::Display)) => "textRenderingTip",
+        (Target::Setting(9), Some(Group::Maintenance)) => "resetIconCacheTip",
+        (Target::Setting(SLIDE_INTERVAL_ROW), _) => "slideIntervalTip",
+        (Target::Setting(SLIDE_SPEED_ROW), _) => "slideSpeedTip",
+        (Target::Setting(SLIDE_TRANSITION_ROW), _) => "slideTransitionTip",
+        (Target::Setting(SLIDE_CLOCK_ROW), _) => "slideClockTip",
+        (Target::Setting(SLIDE_NAME_ROW), _) => "slideNameTip",
+        (Target::Setting(TV_INPUT_ROW), _) => "tvInputTip",
+        (Target::WallpaperFit, _) => "pictureFitTip",
+        (Target::NextWallpaper, _) => "nextPictureTip",
+        (Target::BackgroundColour, _) => "gradientStyleTip",
+        _ => return None,
+    })
+}
+
+/// The C64 theme as a screen: a border round it, and a few lines of the computer's own
+/// talk with a blinking cursor where the page leaves room.
+fn c64_screen(out: &mut Scene, state: &State, assets: &Assets) {
+    if state.preferences.ui_style != crate::model::UiStyle::C64
+        || state.slideshow.is_some()
+        || recents_replaces_page(state)
+    {
+        return;
+    }
+    let ink = c(0xa59cf0, 1.);
+    let style = text(30., 500, 0.);
+    let line = 34.;
+    // Lines in the free space at `(x, y)`, unless the page draws something there already.
+    let print = |out: &mut Scene, x: f32, y: f32, lines: &[String], cursor: bool| -> bool {
+        let area = Rect::new(x, y, 760., line * (lines.len() as f32 + 1.));
+        let overlaps = |rect: &Rect| {
+            rect.w < 1900.
+                && rect.x < area.x + area.w
+                && area.x < rect.x + rect.w
+                && rect.y < area.y + area.h
+                && area.y < rect.y + rect.h
+        };
+        let busy = out.draw.iter().any(|draw| match draw {
+            // Text by the room its words take, not its box.
+            Draw::Text(words, rect, style, _, center) => {
+                let width = assets.width(words, *style).min(rect.w);
+                let x = if *center { rect.x + (rect.w - width) / 2. } else { rect.x };
+                overlaps(&Rect::new(x, rect.y, width, rect.h))
+            }
+            Draw::Shape(rect, ..) | Draw::Image(_, rect, ..) => overlaps(rect),
+            _ => false,
+        });
+        if busy {
+            return false;
+        }
+        for (index, text) in lines.iter().enumerate() {
+            out.text(text.clone(), Rect::new(x, y + index as f32 * line, 760., line), style, ink, false);
+        }
+        if cursor && state.cursor_on {
+            out.shape(Rect::new(x, y + lines.len() as f32 * line + 6., 18., 20.), 0., ink);
+        }
+        true
+    };
+    let language = state.preferences.language;
+    match state.page {
+        Page::Home if state.overlay.is_none() => {
+            let lines = [
+                "**** LUMA 64 TV SYSTEM ****".to_owned(),
+                format!("{} APPS READY TO RUN", state.inventory.apps.len()),
+                "READY.".to_owned(),
+            ];
+            // The first free place: next to the clock, or low on the screen.
+            for (x, y) in [(900., 56.), (900., 160.), (60., 900.), (1100., 900.)] {
+                if print(out, x, y, &lines, true) {
+                    break;
+                }
+            }
+        }
+        Page::Settings => {
+            let key = [
+                "interface",
+                "background",
+                "widgets",
+                "system",
+                "apps",
+                "inputs",
+                "appearance",
+                "pictures",
+            ]
+            .get(state.section)
+            .copied()
+            .unwrap_or("interface");
+            let lines = [
+                format!("LOAD \"{}\",8,1", language.t(key).to_uppercase()),
+                "READY.".to_owned(),
+            ];
+            print(out, 166., 52., &lines, true);
+        }
+        _ => {}
+    }
+    // The light border round the screen.
+    let border = c(0x8a7fe6, 1.);
+    out.shape(Rect::new(0., 0., 1920., 22.), 0., border);
+    out.shape(Rect::new(0., 1058., 1920., 22.), 0., border);
+    out.shape(Rect::new(0., 22., 30., 1036.), 0., border);
+    out.shape(Rect::new(1890., 22., 30., 1036.), 0., border);
+}
+
+/// The tooltip under (or over) the focused settings row.
+fn tooltip(out: &mut Scene, state: &State, assets: &Assets) {
+    if !state.tip_shown || state.page != Page::Settings || state.overlay.is_some() {
+        return;
+    }
+    let Some(key) = tip_key(state) else {
+        return;
+    };
+    let Some(row) = out.controls.iter().find(|control| control.target == state.focus).map(|c| c.rect)
+    else {
+        return;
+    };
+    let message = state.preferences.language.t(key);
+    let style = text(20., 500, 0.).leading(1.3);
+    let width = 620.;
+    let lines = assets.lines(message, style, width).clamp(1, 5) as f32;
+    let height = lines * style.size * style.line_height + 36.;
+    let x = (row.x + row.w - width - 48.).max(row.x + 24.);
+    let below = row.y + row.h + 14.;
+    let y = if below + height < 1040. { below } else { row.y - 14. - height };
+    let bubble = Rect::new(x, y, width + 48., height);
+    if out.is_theme() {
+        out.glass(bubble, 18.);
+    } else {
+        out.shadow(bubble, 18., 30., 8., 0.35);
+        out.shape(bubble, 18., c(0x15181d, 0.96));
+        out.border(bubble, 18., 1.5, c(0xffffff, 0.22));
+    }
+    out.text(
+        message.to_owned(),
+        Rect::new(bubble.x + 24., bubble.y + 18., width, height - 36.),
+        style,
+        c(0xffffff, 0.92),
+        false,
+    );
+}
+
 pub fn scene(state: &State, assets: &Assets, now: OffsetDateTime) -> Scene {
+    assets.font_theme.set(state.preferences.ui_style.theme_fonts());
+    assets.text_scale.set(text_scale(&state.preferences));
     let mut out = page_scene(state, assets, now);
+    c64_screen(&mut out, state, assets);
+    tooltip(&mut out, state, assets);
     if let Some(notes) = &state.patch_notes {
         patch_notes(&mut out, state, assets, notes);
     }
@@ -820,6 +1150,35 @@ fn alert(out: &mut Scene, assets: &Assets, message: &str, seconds: f32) {
     );
 }
 
+/// A rect on whole pixels: a line between two pixels is smoothed into a thinner, fainter one.
+fn snap(rect: &Rect) -> Rect {
+    let (x, y) = (rect.x.round(), rect.y.round());
+    Rect::new(x, y, (rect.x + rect.w).round() - x, (rect.y + rect.h).round() - y)
+}
+
+/// The background without a picture: a theme's screen colour, else the default colour.
+fn plain_background(out: &mut Scene, state: &State, assets: &Assets) {
+    use crate::model::UiStyle;
+    let screen = Rect::new(0., 0., 1920., 1080.);
+    let colour = match state.preferences.ui_style {
+        UiStyle::Pixel | UiStyle::PixelLight | UiStyle::Harvest => {
+            state.preferences.ui_style.pixel_palette().map(|p| p.screen)
+        }
+        UiStyle::Neon => Some(0x07040f),
+        UiStyle::C64 => Some(0x40318d),
+        _ => None,
+    };
+    match colour {
+        Some(colour) => out.shape(screen, 0., c(colour, 1.)),
+        None => out.draw.push(Draw::Image(
+            assets.path(format!("wallpapers/{}.jpg", state.preferences.gradient_style)),
+            screen,
+            0.,
+            false,
+        )),
+    }
+}
+
 fn page_scene(state: &State, assets: &Assets, now: OffsetDateTime) -> Scene {
     if let Some(show) = &state.slideshow {
         return slideshow(state, assets, show, now);
@@ -840,12 +1199,38 @@ fn page_scene(state: &State, assets: &Assets, now: OffsetDateTime) -> Scene {
             )
         });
     };
-    if let Some((previous, start)) = &state.previous_background {
+    if state.preferences.wallpaper_source == crate::model::WallpaperSource::Colour {
+        plain_background(&mut out, state, assets);
+    } else if state.preferences.wallpaper_source == crate::model::WallpaperSource::Theme
+        && !state.preferences.ui_style.theme_art().is_empty()
+    {
+        // An id that is no picture: the built-in background, which is the theme's art.
+        background(&mut out, "", 1.);
+    } else if let Some((previous, start)) = &state.previous_background {
         background(&mut out, previous, 1.);
         let alpha = (start.elapsed().as_secs_f32() / state.background_fade).min(1.);
         background(&mut out, &state.preferences.background, alpha);
     } else {
         background(&mut out, &state.preferences.background, 1.);
+    }
+    // Medium: the subtle gradient and a little more shade over the top and the bottom.
+    if state.preferences.wallpaper_gradient
+        && state.preferences.subtle_photo_gradient
+        && state.preferences.gradient_medium
+        && state.preferences.wallpaper_source != crate::model::WallpaperSource::Colour
+    {
+        out.draw.push(Draw::RoundedGradient(
+            Rect::new(0., 0., 1920., 560.),
+            0.,
+            c(0x0d1013, 0.42),
+            c(0x0d1013, 0.),
+        ));
+        out.draw.push(Draw::RoundedGradient(
+            Rect::new(0., 640., 1920., 440.),
+            0.,
+            c(0x0d1013, 0.),
+            c(0x0d1013, 0.5),
+        ));
     }
     let content_start = out.draw.len();
     if recents_replaces_page(state) {
@@ -1284,7 +1669,11 @@ fn header(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDateTime) 
     );
     out.glass(rect, 32.);
     if state.focus == target {
-        out.border(rect.inset(-4.), 36., 2., WHITE);
+        if out.is_theme() {
+            out.ring(rect, 32.);
+        } else {
+            out.border(rect.inset(-4.), 36., 2., WHITE);
+        }
     }
     out.text(
         label,
@@ -1325,14 +1714,24 @@ fn corner_menu(out: &mut Scene, state: &State, assets: &Assets) {
         .enumerate()
         {
             let rect = Rect::new(panel.x, panel.y + index as f32 * 84., panel.w, 72.);
-            out.shadow(rect, 28., 24., 8., 0.24);
             let focused = state.focus == target;
-            out.draw.push(Draw::Glass(
-                rect,
-                28.,
-                c(if focused { 0xe5ebf0 } else { 0x202020 }, 0.96),
-            ));
-            let foreground = if focused { c(0x242424, 1.) } else { WHITE };
+            let foreground = if out.is_theme() {
+                if focused {
+                    out.focused_surface(rect, 28.);
+                    out.focused_ink(0x242424)
+                } else {
+                    out.glass(rect, 28.);
+                    WHITE
+                }
+            } else {
+                out.shadow(rect, 28., 24., 8., 0.24);
+                out.draw.push(Draw::Glass(
+                    rect,
+                    28.,
+                    c(if focused { 0xe5ebf0 } else { 0x202020 }, 0.96),
+                ));
+                if focused { c(0x242424, 1.) } else { WHITE }
+            };
             out.icon(
                 assets,
                 icon,
@@ -1523,9 +1922,10 @@ fn tile(
     }
     let start = out.draw.len();
     let focused = state.focus == target;
+    let radius = out.corner(19.2);
     out.shadow(
         rect,
-        19.2,
+        radius,
         if focused { 34. } else { 22. },
         if focused { 14. } else { 9. },
         if focused { 0.4 } else { 0.165 },
@@ -1573,7 +1973,7 @@ fn tile(
         );
     }
     if focused {
-        out.ring(rect, 19.2);
+        out.ring(rect, radius);
         if dock.is_none() && state.page == Page::Apps && state.preferences.show_drawer_app_names {
             out.draw.push(drawer_label(assets, app, rect));
         }
@@ -1643,6 +2043,28 @@ fn favorite_badge(out: &mut Scene, assets: &Assets, card: Rect, color: Color) {
 
 /// Shared card artwork for Home, Apps and Recents. Curated vectors always take
 /// precedence over installed artwork, with the same relative logo proportions.
+/// Which drawn icon (assets/theme-icons) an app gets in a theme: the main apps by their
+/// brand, the rest by name.
+fn themed_icon_name(app: &App) -> Option<&'static str> {
+    let title = app.title.to_lowercase();
+    Some(match app.brand.as_str() {
+        "youtube" => "youtube",
+        "netflix" => "netflix",
+        "prime-video" => "prime",
+        "disney-plus" => "disney",
+        "apple-tv" => "appletv",
+        _ if title.contains("kodi") => "kodi",
+        _ if title.contains("home assistant") => "homeassistant",
+        _ if title.contains("alexa") => "alexa",
+        _ if title.contains("glasshouse") => "glasshouse",
+        _ if title.contains("homebrew") => "homebrew",
+        _ if app.id == "com.webos.app.discovery" || matches!(title.as_str(), "apps" | "lg apps") => {
+            "lgapps"
+        }
+        _ => return None,
+    })
+}
+
 fn app_face(
     out: &mut Scene,
     assets: &Assets,
@@ -1651,6 +2073,19 @@ fn app_face(
     language: Language,
     radius: f32,
 ) -> Color {
+    let radius = out.corner(radius);
+    if let Some(path) = out.themed_icon(assets, app) {
+        // The theme's panel with its drawn icon; Neon's icons carry room for their glow.
+        out.theme_panels(&[rect], &[], false);
+        let size = rect.h * 0.86 * if path.contains("/neon-") { 264. / 224. } else { 1. };
+        out.image(
+            path,
+            Rect::new(rect.x + (rect.w - size) / 2., rect.y + (rect.h - size) / 2., size, size),
+            0.,
+            true,
+        );
+        return c(0xffffff, 1.);
+    }
     let logo = crate::branding::for_key(&app.brand);
     let artwork = logo
         .is_none()
@@ -1898,7 +2333,16 @@ fn home_widgets(out: &mut Scene, state: &State, assets: &Assets, now: OffsetDate
             }
         }
     }
-    if state.preferences.widget_shadow == crate::model::WidgetShadow::Card {
+    if state.preferences.widget_shadow == crate::model::WidgetShadow::Card
+        && state.preferences.ui_style.theme_fonts().is_some()
+    {
+        // A theme joins close widgets as glass does, under one frame.
+        let (pieces, joints) = widget_pieces(&boxes, state.preferences.connect_widgets);
+        let mut cards = Scene::new();
+        cards.style = out.style;
+        cards.theme_panels(&pieces, &joints, false);
+        out.draw.splice(start..start, cards.draw);
+    } else if state.preferences.widget_shadow == crate::model::WidgetShadow::Card {
         let cards = widget_cards(
             &boxes,
             state.preferences.connect_widgets,
@@ -2247,6 +2691,13 @@ fn notes_settings(out: &mut Scene, state: &State, assets: &Assets) {
             false,
         ),
         (
+            Target::Setting(crate::state::NOTES_ALIGN_ROW),
+            "notesAlign",
+            Some(language.t(if preferences.notes_right { "alignRight" } else { "alignLeft" }).to_owned()),
+            None,
+            false,
+        ),
+        (
             Target::Setting(crate::state::COLOR_EMOJI_ROW),
             "colorEmoji",
             Some(language.t(if preferences.color_emoji { "stateOn" } else { "stateOff" }).to_owned()),
@@ -2332,11 +2783,16 @@ fn notes_widget(out: &mut Scene, state: &State, assets: &Assets, cell: Rect) {
         _ => None,
     };
     let shown = if state.preferences.notes_all { notes.len() } else { 1 };
+    // Against the left side of the box, or the right (Widgets › Notes › Alignment).
+    let right = state.preferences.notes_right;
     let mut y = cell.y;
     let mut drawn = 0;
     for note in notes.iter().take(shown) {
         let room = cell.y + cell.h - y - if notes.len() > drawn + 1 { 28. } else { 0. };
         let mut style = text(fixed.unwrap_or(30.), 550, -0.02).leading(1.2);
+        if right {
+            style = style.right();
+        }
         let lines = |style: TextStyle| assets.lines(&note.text, style, width) as f32;
         if fixed.is_none() {
             while lines(style) * style.size * style.line_height > room && style.size > 18. {
@@ -2353,9 +2809,10 @@ fn notes_widget(out: &mut Scene, state: &State, assets: &Assets, cell: Rect) {
         } else {
             width
         };
+        let x = if right { cell.x + width - text_width } else { cell.x };
         out.text(
             note.text.clone(),
-            Rect::new(cell.x, y, text_width, height),
+            Rect::new(x, y, text_width, height),
             style,
             WHITE,
             false,
@@ -2365,10 +2822,16 @@ fn notes_widget(out: &mut Scene, state: &State, assets: &Assets, cell: Rect) {
     }
     let more = notes.len() - drawn;
     if more > 0 {
+        let style = if right { text(17., 500, 0.).right() } else { text(17., 500, 0.) };
         out.text(
             language.t("notesMore").replace("{count}", &more.to_string()),
-            Rect::new(cell.x, (y - 8.).min(cell.y + cell.h - 22.), 400., 22.),
-            text(17., 500, 0.),
+            Rect::new(
+                if right { cell.x + cell.w - 400. } else { cell.x },
+                (y - 8.).min(cell.y + cell.h - 22.),
+                400.,
+                22.,
+            ),
+            style,
             c(0xf5f5f5, 0.6),
             false,
         );
@@ -2640,7 +3103,8 @@ fn favorites_dock(out: &mut Scene, state: &State, assets: &Assets) {
             state,
             assets,
             EmptyState {
-                rect: Rect::new(84., dock_y - 70., 1752., 258.7),
+                // Beside the inputs, not under them.
+                rect: Rect::new(84., dock_y - 70., (card.x + card.w - 84.).min(1752.), 258.7),
                 icon: if error { "alert" } else { "heart" },
                 title: if error {
                     language.t("aLittleHelp")
@@ -2717,19 +3181,24 @@ fn input_tile(
 ) {
     let target = Target::Input(input.id.clone());
     let focused = state.focus == target;
-    out.shape(
-        rect,
-        19.2,
-        c(
-            if focused { 0xf3f3f3 } else { 0x1b2028 },
-            if focused { 1. } else { 0.92 },
-        ),
-    );
-    out.border(rect, 19.2, 1., c(0xffffff, 0.14));
-    if focused {
-        out.ring(rect, 19.2);
+    let theme = out.is_theme();
+    if theme {
+        out.theme_panels(&[rect], &[], focused);
+    } else {
+        out.shape(
+            rect,
+            19.2,
+            c(
+                if focused { 0xf3f3f3 } else { 0x1b2028 },
+                if focused { 1. } else { 0.92 },
+            ),
+        );
+        out.border(rect, 19.2, 1., c(0xffffff, 0.14));
     }
-    let ink = if focused { c(0x242424, 1.) } else { WHITE };
+    if focused {
+        out.ring(rect, out.corner(19.2));
+    }
+    let ink = if focused { out.focused_ink(0x242424) } else { WHITE };
     let icon = format!(
         "input-{}",
         state
@@ -2776,10 +3245,10 @@ fn input_tile(
         input.port.clone(),
         Rect::new(port_x + 16., rect.y + 112., port_width, 22.),
         port_style,
-        if focused {
-            c(0x242424, 0.7)
-        } else {
-            c(0xffffff, 0.7)
+        {
+            let mut port = ink;
+            port[3] = 0.7;
+            port
         },
         false,
     );
@@ -3303,6 +3772,12 @@ fn library_grid(out: &mut Scene, state: &State, assets: &Assets) {
         );
     }
     out.draw.push(Draw::Clip(Some(state.apps_viewport())));
+    if state.page == Page::Apps {
+        // The last visible row fades out at the edge: a sign that more apps follow below.
+        let view = state.apps_viewport();
+        let bottom = view.y + view.h;
+        out.draw.push(Draw::EdgeFade(Some([view.y - 2., view.y - 1., bottom - 90., bottom])));
+    }
     // Show just 24px of the next row on tvOS Home. Ease the extra inset away
     // with the dock lift so the fully opened grid keeps its existing geometry.
     let peek_offset = if state.preferences.app_drawer_style == crate::model::AppDrawerStyle::Tvos {
@@ -3375,7 +3850,30 @@ fn library_grid(out: &mut Scene, state: &State, assets: &Assets) {
             control.rect.y = layout_y;
         }
     }
+    out.draw.push(Draw::EdgeFade(None));
     out.draw.push(Draw::Clip(None));
+    if state.page == Page::Apps && state.drawer_visibility >= 1. {
+        drawer_scroll_bar(out, state);
+    }
+}
+
+/// The app drawer's scroll bar: always shown while there are more apps above or below.
+fn drawer_scroll_bar(out: &mut Scene, state: &State) {
+    let (_, _, max) = state.scroll_range(&out.controls);
+    if max < 1. {
+        return;
+    }
+    let view = state.apps_viewport();
+    let top = state.drawer_grid_top();
+    let height = view.y + view.h - top;
+    if height <= 0. {
+        return;
+    }
+    let thumb = (height * height / (height + max)).max(64.);
+    let y = top + (height - thumb) * (state.scroll / max).clamp(0., 1.);
+    let x = 1920. - 30.;
+    out.draw.push(Draw::Shape(Rect::new(x, top, 6., height), 3., 0., c(0xffffff, 0.12)));
+    out.draw.push(Draw::Shape(Rect::new(x, y, 6., thumb), 3., 0., c(0xffffff, 0.6)));
 }
 
 /// The existing System status card owns the only update action.
@@ -3421,8 +3919,9 @@ fn gradient_value(preferences: &crate::model::Preferences) -> &'static str {
         preferences.subtle_photo_gradient,
     ) {
         (false, _) => "stateOff",
+        (true, true) if preferences.gradient_medium => "gradientMedium",
         (true, true) => "gradientSubtle",
-        (true, false) => "stateOn",
+        (true, false) => "gradientStrong",
     }
 }
 
@@ -4385,6 +4884,7 @@ fn settings_sidebar(out: &mut Scene, state: &State, assets: &Assets) {
             "apps",
             "inputs",
             "appearance",
+            "pictures",
         ][index];
         let label = language.t(key);
         let rect = Rect::new(160., 164.8 + position as f32 * 84., 403.2, 72.);
@@ -4483,6 +4983,7 @@ fn settings_sidebar(out: &mut Scene, state: &State, assets: &Assets) {
                 Some(Subpage::Greeting) => language.t("greeting"),
                 Some(Subpage::Notes) => language.t("notes"),
                 Some(Subpage::Forecast) => language.t("forecast"),
+                Some(Subpage::Gallery) => language.t("bgGallery"),
                 Some(Subpage::Weather) => language.t("weather"),
                 Some(Subpage::Shortcuts) => language.t("shortcuts"),
                 Some(Subpage::Clock) => language.t("clock"),
@@ -4675,6 +5176,13 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
             }
             return;
         }
+        if let Subpage::Gallery = subpage {
+            gallery_settings(out, state, assets);
+            if let Some(opened) = state.panel_started {
+                out.fade(start, (opened.elapsed().as_secs_f32() / 0.15).min(1.), 1.);
+            }
+            return;
+        }
         if let Subpage::Nas(_) = subpage {
             nas_browser(out, state, assets);
             if let Some(opened) = state.panel_started {
@@ -4805,7 +5313,10 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
             | Subpage::Group(_) => {
                 unreachable!()
             }
-            Subpage::WidgetPosition(_) | Subpage::Nas(_) | Subpage::Colour(_) => unreachable!(),
+            Subpage::WidgetPosition(_)
+            | Subpage::Nas(_)
+            | Subpage::Colour(_)
+            | Subpage::Gallery => unreachable!(),
             Subpage::Language => Language::ALL
                 .into_iter()
                 .map(|option| (option.name(), None, option == language))
@@ -4889,11 +5400,14 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
             let apps = state.apps();
             let mut y = 164.8;
             let mut cards = Vec::new();
-            for row in apps.chunks(3) {
+            // Four smaller tiles a row, each with its name below, as in the app drawer.
+            let mut names = Vec::new();
+            for row in apps.chunks(crate::state::MANAGE_APPS_COLUMNS) {
                 for (column, app) in row.iter().enumerate() {
-                    let rect = Rect::new(640. + column as f32 * 380., y - s, 360., 202.5);
+                    let rect = Rect::new(640. + column as f32 * 285., y - s, 265., 149.);
                     let start = out.draw.len();
                     let focused = tile(out, state, assets, app, rect, None);
+                    names.push(drawer_label(assets, app, rect));
                     if state.preferences.hidden.contains(&app.id) {
                         let badge = Rect::new(rect.x + 12., rect.y + 12., 30., 30.);
                         out.shape(badge, 15., c(0x202020, 0.85));
@@ -4901,10 +5415,11 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
                     }
                     cards.push((start, out.draw.len(), focused));
                 }
-                y += 226.5;
+                y += 149. + DRAWER_NAME_TOP + DRAWER_NAME_HEIGHT + 18.;
             }
             // As in the drawer: shadows, faces, borders, then logos, in fewer program switches.
             batch_cards(&mut out.draw, &cards);
+            out.draw.extend(names);
             out.draw.push(Draw::Clip(None));
         }
         0 => {
@@ -4963,6 +5478,7 @@ fn settings_content(out: &mut Scene, state: &State, assets: &Assets) {
             }
         }
         1 => backgrounds_settings(out, state, assets),
+        crate::state::PICTURES_SECTION => pictures_settings(out, state, assets),
         INPUTS_SECTION => inputs_settings(out, state, assets),
         crate::state::APPEARANCE_SECTION => appearance_settings(out, state, assets),
         WIDGETS_SECTION => {
@@ -5259,7 +5775,15 @@ fn widget_label(state: &State, widget: HomeWidget) -> String {
 fn widget_grid(out: &mut Scene, state: &State, assets: &Assets, moving: Option<HomeWidget>) {
     // A scaled Home canvas: cell anchors remain separate hit targets even when
     // the preview widget spans multiple cells. Browsing never changes saved positions.
-    let preview = Rect::new(640., widget_preview_top(state) - state.scroll, 1120., 630.);
+    // A 16:9 copy of Home that ends level with the settings menu's last row.
+    let height = crate::state::menu_bottom() - widget_preview_top(state);
+    let width = (height * 16. / 9.).min(1120.);
+    let preview = Rect::new(
+        640. + (1120. - width) / 2.,
+        widget_preview_top(state) - state.scroll,
+        width,
+        height.min(630.),
+    );
     let background = state
         .wallpapers
         .iter()
@@ -5268,8 +5792,25 @@ fn widget_grid(out: &mut Scene, state: &State, assets: &Assets, moving: Option<H
             || assets.path(format!("wallpapers/{}.jpg", state.preferences.background)),
             |item| item.image(),
         );
-    out.image(background, preview, 20., false);
-    out.shape(preview, 20., c(0x111519, 0.35));
+    let theme = out.is_theme();
+    if state.preferences.wallpaper_source == crate::model::WallpaperSource::Colour {
+        let mut plain = Scene::with_accent(state);
+        plain_background(&mut plain, state, assets);
+        for draw in plain.draw {
+            out.draw.push(match draw {
+                Draw::Shape(_, _, _, color) => Draw::Shape(preview, 0., 0., color),
+                Draw::Image(path, ..) => Draw::Image(path, preview, out.corner(20.), false),
+                other => other,
+            });
+        }
+    } else {
+        out.image(background, preview, out.corner(20.), false);
+    }
+    out.shape(preview, out.corner(20.), c(0x111519, 0.35));
+    if theme {
+        out.theme_frame(preview);
+    }
+    let cell_radius = out.corner(8.);
     let scale = preview.w / 1920.;
     let map = |rect: Rect| {
         Rect::new(
@@ -5282,7 +5823,7 @@ fn widget_grid(out: &mut Scene, state: &State, assets: &Assets, moving: Option<H
     for cell in 0..HOME_GRID_CELLS {
         let position = WidgetPosition::from_cell(cell).unwrap();
         let rect = map(home_grid_cell_rect(position));
-        out.border(rect, 8., 1., c(0xffffff, 0.24));
+        out.border(rect, cell_radius, 1., c(0xffffff, 0.24));
         out.control(
             if moving.is_some() {
                 Target::Choice(cell)
@@ -5304,7 +5845,11 @@ fn widget_grid(out: &mut Scene, state: &State, assets: &Assets, moving: Option<H
             other,
             state.preferences.widget_position(other),
         ));
-        out.shape(rect, 8., c(0x69737c, 0.65));
+        if theme {
+            out.theme_panels(&[rect], &[], false);
+        } else {
+            out.shape(rect, 8., c(0x69737c, 0.65));
+        }
         let (label, style) = assets.fit_line(
             &widget_label(state, other),
             text(22., 500, 0.),
@@ -5327,7 +5872,7 @@ fn widget_grid(out: &mut Scene, state: &State, assets: &Assets, moving: Option<H
                     ))
                 },
             );
-            out.ring(rect, 8.);
+            out.ring(rect, cell_radius);
             if state.preferences.widget_at(position).is_none()
                 && HomeWidget::ALL
                     .into_iter()
@@ -5348,7 +5893,7 @@ fn widget_grid(out: &mut Scene, state: &State, assets: &Assets, moving: Option<H
     if state.preferences.has_widget(widget) {
         out.border(
             map(configured_widget_rect(state, widget, saved)),
-            8.,
+            cell_radius,
             2.,
             c(0xffffff, 0.4),
         );
@@ -5367,14 +5912,14 @@ fn widget_grid(out: &mut Scene, state: &State, assets: &Assets, moving: Option<H
         };
         out.shape(
             rect,
-            8.,
+            cell_radius,
             if valid {
                 c(0xdef1ff, 0.25)
             } else {
                 c(0xcf5555, 0.45)
             },
         );
-        out.border(rect, 8., 3., if valid { WHITE } else { c(0xffa3a3, 1.) });
+        out.border(rect, cell_radius, 3., if valid { WHITE } else { c(0xffa3a3, 1.) });
         let (w, h) = state.preferences.widget_span(widget);
         let (label, style) = assets.fit_line(
             &format!("{}  {w} × {h}", widget_label(state, widget)),
@@ -5390,33 +5935,52 @@ fn widget_grid(out: &mut Scene, state: &State, assets: &Assets, moving: Option<H
 fn backgrounds_settings(out: &mut Scene, state: &State, assets: &Assets) {
     let language = state.preferences.language;
     let preferences = &state.preferences;
-    out.draw
-        .push(Draw::Clip(Some(state.backgrounds_viewport())));
-    let pool = if preferences.nas_pool == 0 {
-        language.t("stateOff").to_owned()
-    } else {
-        preferences.nas_pool.to_string()
-    };
-    // Grouped: what Home shows, its colour, the NAS, the phone, then the gallery itself.
-    let rows: [(Option<&str>, Target, &str, &str, Option<&str>, bool); 10] = [
+    // The filters that are on, by name.
+    let theme = preferences.ui_style.theme_fonts().is_some();
+    let names: Vec<&str> = [
+        (preferences.wallpaper_gradient, "wallpaperGradient"),
+        (preferences.wallpaper_vignette != crate::model::Vignette::Off, "vignette"),
         (
-            Some("bgPictures"),
+            preferences.wallpaper_tone != crate::model::PictureTone::Natural,
+            preferences.wallpaper_tone.label_key(),
+        ),
+        (
+            preferences.wallpaper_effect != crate::model::PictureEffect::None,
+            preferences.wallpaper_effect.label_key(),
+        ),
+        (theme && preferences.theme_filter, "themeFilter"),
+    ]
+    .into_iter()
+    .filter(|(on, _)| *on)
+    .map(|(_, key)| language.t(key))
+    .collect();
+    let filters_on = names.len();
+    let filters_value = if names.is_empty() {
+        language.t("stateOff").to_owned()
+    } else if names.len() > 2 {
+        format!("{}, {} +{}", names[0], names[1], names.len() - 2)
+    } else {
+        names.join(", ")
+    };
+    // What Home shows: one screen, no scrolling. Where pictures come from is under Pictures.
+    let rows: [(Target, &str, &str, Option<&str>, Option<&str>, bool); 6] = [
+        (
             Target::WallpaperSource,
             "wallpaperSource",
             "tv",
             Some(language.t(preferences.wallpaper_source.label_key())),
+            Some(language.t("wallpaperSourceHint")),
             false,
         ),
         (
-            None,
             Target::WallpaperFit,
             "pictureFit",
             "image",
             Some(language.t(preferences.wallpaper_fit.label_key())),
+            None,
             false,
         ),
         (
-            None,
             Target::WallpaperCycle,
             "wallpaperCycle",
             if preferences.wallpaper_cycle || preferences.wallpaper_random_start {
@@ -5425,97 +5989,122 @@ fn backgrounds_settings(out: &mut Scene, state: &State, assets: &Assets) {
                 "refresh-off"
             },
             Some(language.t(rotation_key(preferences))),
+            Some(language.t("wallpaperCycleHint")),
             false,
         ),
-        (None, Target::NextWallpaper, "nextPicture", "arrow", None, false),
+        (Target::NextWallpaper, "nextPicture", "arrow", None, None, false),
         (
-            Some("bgColour"),
-            Target::WallpaperGradient,
-            "wallpaperGradient",
-            if preferences.wallpaper_gradient {
-                "eye"
-            } else {
-                "eye-off"
-            },
-            Some(language.t(gradient_value(preferences))),
-            false,
+            Target::Group(Group::BackgroundFilters),
+            "backgroundFilters",
+            if filters_on == 0 { "eye-off" } else { "eye" },
+            Some(filters_value.as_str()),
+            Some(language.t("backgroundFiltersHint")),
+            true,
         ),
         (
-            None,
             Target::BackgroundColour,
             "gradientStyle",
             "sparkles",
             Some(crate::model::GRADIENT_STYLES[state.colour_index()].1),
+            None,
             true,
         ),
-        (Some("bgNas"), Target::NasBrowse, "nasBrowse", "folder", None, true),
+    ];
+    settings_rows(out, state, assets, &rows);
+}
+
+/// Settings › Pictures: the gallery, the NAS and uploads from the phone.
+fn pictures_settings(out: &mut Scene, state: &State, assets: &Assets) {
+    let language = state.preferences.language;
+    let preferences = &state.preferences;
+    let pool = if preferences.nas_pool == 0 {
+        language.t("stateOff").to_owned()
+    } else {
+        preferences.nas_pool.to_string()
+    };
+    let count = (state.wallpapers.len() + state.cached_pictures().len()).to_string();
+    let rows: [(Target, &str, &str, Option<&str>, Option<&str>, bool); 5] = [
         (
+            Target::Setting(crate::state::GALLERY_ROW),
+            "bgGallery",
+            "grid",
+            Some(count.as_str()),
+            Some(language.t("galleryHint")),
+            true,
+        ),
+        (
+            Target::NasBrowse,
+            "nasBrowse",
+            "folder",
             None,
+            Some(language.t("nasFoldersHint")),
+            true,
+        ),
+        (
             Target::NasRefresh,
             "nasRefresh",
             "refresh",
             Some(language.t(if state.nas_refreshing { "nasReading" } else { "nasRefreshValue" })),
+            None,
             false,
         ),
         (
-            None,
             Target::Setting(crate::state::NAS_POOL_ROW),
             "nasPool",
             "image",
             Some(pool.as_str()),
+            None,
             false,
         ),
         (
-            Some("bgPhone"),
             Target::UploadWallpaper,
             "uploadWallpaper",
             "upload",
             None,
+            Some(language.t("uploadWallpaperHint")),
             false,
         ),
     ];
+    settings_rows(out, state, assets, &rows);
+}
+
+/// A plain list of setting rows from the top of the page; rows with a hint are taller.
+fn settings_rows(
+    out: &mut Scene,
+    state: &State,
+    assets: &Assets,
+    rows: &[(Target, &str, &str, Option<&str>, Option<&str>, bool)],
+) {
+    let language = state.preferences.language;
     let mut y = 164.8 - state.scroll;
-    for (heading, target, title, icon, value, chevron) in rows {
-        if let Some(heading) = heading {
-            if y > 164.8 - state.scroll {
-                y += 20.;
-            }
-            out.text(
-                language.t(heading),
-                Rect::new(652., y, 1000., 30.),
-                text(20., 650, 0.02),
-                c(0xf5f5f5, 0.7),
-                false,
-            );
-            y += 40.;
-        }
-        let rect = Rect::new(640., y, 1120., 72.);
+    for (target, title, icon, value, description, chevron) in rows {
+        let height = if description.is_some() { 90.7 } else { 72. };
         row(
             out,
             state,
             assets,
             Row {
-                target,
-                rect,
+                target: target.clone(),
+                rect: Rect::new(640., y, 1120., height),
                 title: language.t(title),
                 icon: Some(icon),
-                value,
-                description: None,
+                value: *value,
+                description: *description,
                 selected: false,
-                chevron,
+                chevron: *chevron,
             },
         );
-        y += 84.;
+        y += height + 12.;
     }
-    y += 20.;
-    out.text(
-        language.t("bgGallery"),
-        Rect::new(652., y, 1000., 30.),
-        text(20., 650, 0.02),
-        c(0xf5f5f5, 0.7),
-        false,
-    );
-    y += 40.;
+}
+
+/// Settings › Pictures › Gallery: every picture to choose from, OK for its options.
+fn gallery_settings(out: &mut Scene, state: &State, assets: &Assets) {
+    let language = state.preferences.language;
+    let preferences = &state.preferences;
+    out.draw
+        .push(Draw::Clip(Some(state.backgrounds_viewport())));
+    let mut y = 164.8 - state.scroll;
     let info = background_info(out, state, y);
     if info > 0. {
         y += info + 24.;
@@ -5596,17 +6185,18 @@ fn colour_settings(out: &mut Scene, state: &State, assets: &Assets) {
             width,
             height,
         );
-        out.shadow(rect, 16., 15., 3., 0.13);
-        out.image(assets.style_thumbnail(id), rect, 16., false);
-        out.border(rect, 16., 1., c(0xffffff, 0.12));
+        let radius = out.corner(16.);
+        out.shadow(rect, radius, 15., 3., 0.13);
+        out.image(assets.style_thumbnail(id), rect, radius, false);
+        out.border(rect, radius, 1., c(0xffffff, 0.12));
         if index == chosen {
             let check = Rect::new(rect.x + rect.w - 32., rect.y + rect.h - 32., 24., 24.);
-            out.shape(check, 12., c(0xf3f3f3, 1.));
+            out.shape(check, out.corner(12.), c(0xf3f3f3, 1.));
             out.icon(assets, "check", check.inset(4.), c(0x333333, 1.));
         }
         let focused = state.focus == Target::Colour(index);
         if focused {
-            out.ring(rect, 16.);
+            out.ring(rect, radius);
         }
         out.text(
             *name,
@@ -5648,35 +6238,43 @@ fn appearance_settings(out: &mut Scene, state: &State, assets: &Assets) {
             language.t(preferences.widget_shadow.label_key()),
         ),
         (Group::Slideshow, "image", slideshow.as_str()),
-        (
-            Group::Display,
-            "tv",
-            if preferences.resolution_4k {
-                "4K"
-            } else {
-                "1080p"
-            },
-        ),
     ];
-    for (position, (group, icon, value)) in rows.into_iter().enumerate() {
+    // Text size and resolution sit right here; the Display page (and its text rendering) is
+    // kept in the code, but no longer shown.
+    let text_size = format!("{} %", preferences.text_size);
+    let resolution = if preferences.resolution_4k { "4K" } else { "1080p" };
+    let rows = rows
+        .into_iter()
+        .map(|(group, icon, value)| (Target::Group(group), language.t(group.key()), icon, value, true))
+        .chain([
+            (
+                Target::Setting(crate::state::TEXT_SIZE_ROW),
+                language.t("textSize"),
+                "type",
+                text_size.as_str(),
+                false,
+            ),
+            (Target::Setting(crate::state::RESOLUTION_ROW), language.t("resolution"), "tv", resolution, false),
+        ]);
+    for (position, (target, title, icon, value, chevron)) in rows.enumerate() {
         row(
             out,
             state,
             assets,
             Row {
-                target: Target::Group(group),
+                target,
                 rect: Rect::new(
                     640.,
                     164.8 + (position + 1) as f32 * 84. + 16. - state.scroll,
                     1120.,
                     72.,
                 ),
-                title: language.t(group.key()),
+                title,
                 icon: Some(icon),
                 value: Some(value),
                 description: None,
                 selected: false,
-                chevron: true,
+                chevron,
             },
         );
     }
@@ -6014,7 +6612,7 @@ fn group_settings(out: &mut Scene, state: &State, assets: &Assets, group: Group)
                 Some(Ok(session)) if preferences.phone_link => Some(session.url.as_str()),
                 _ => None,
             };
-            home_assistant = if state.phone.home_assistant.is_empty() {
+            home_assistant = if state.phone.home_assistant_key().is_empty() {
                 language.t("homeAssistantHint").to_owned()
             } else if let Some(url) = url {
                 // http://<tv>:8737/<key>/notify
@@ -6052,7 +6650,7 @@ fn group_settings(out: &mut Scene, state: &State, assets: &Assets, group: Group)
                     Target::Setting(HOME_ASSISTANT_ROW),
                     "homeAssistant",
                     Some("alert"),
-                    Some(on_off(!state.phone.home_assistant.is_empty())),
+                    Some(on_off(!state.phone.home_assistant_key().is_empty())),
                     Some(home_assistant.as_str()),
                     false,
                 ),
@@ -6066,7 +6664,49 @@ fn group_settings(out: &mut Scene, state: &State, assets: &Assets, group: Group)
                 ),
             ]
         }
+        Group::BackgroundFilters => vec![
+            (
+                Target::WallpaperGradient,
+                "wallpaperGradient",
+                Some(if preferences.wallpaper_gradient { "eye" } else { "eye-off" }),
+                Some(language.t(gradient_value(preferences)).to_owned()),
+                Some(language.t("wallpaperGradientHint")),
+                false,
+            ),
+            (
+                Target::Setting(crate::state::VIGNETTE_ROW),
+                "vignette",
+                Some("image"),
+                Some(language.t(preferences.wallpaper_vignette.label_key()).to_owned()),
+                Some(language.t("vignetteHint")),
+                false,
+            ),
+            (
+                Target::Setting(crate::state::TONE_ROW),
+                "colourTone",
+                Some("sparkles"),
+                Some(language.t(preferences.wallpaper_tone.label_key()).to_owned()),
+                Some(language.t("colourToneHint")),
+                false,
+            ),
+            (
+                Target::Setting(crate::state::EFFECT_ROW),
+                "pictureEffect",
+                Some("sparkles"),
+                Some(language.t(preferences.wallpaper_effect.label_key()).to_owned()),
+                Some(language.t("pictureEffectHint")),
+                false,
+            ),
+        ],
         Group::Display => vec![
+            (
+                Target::Setting(crate::state::TEXT_SIZE_ROW),
+                "textSize",
+                None,
+                Some(format!("{} %", preferences.text_size)),
+                Some(language.t("textSizeHint")),
+                false,
+            ),
             (
                 Target::Setting(RESOLUTION_ROW),
                 "resolution",
@@ -6085,6 +6725,27 @@ fn group_settings(out: &mut Scene, state: &State, assets: &Assets, group: Group)
             ),
         ],
     };
+    let mut items = items;
+    if group == Group::WidgetLook && preferences.ui_style.theme_fonts().is_some() {
+        items.push((
+            Target::Setting(crate::state::THEMED_ICONS_ROW),
+            "themedIcons",
+            Some("grid"),
+            Some(on_off(preferences.themed_icons)),
+            Some(language.t("themedIconsHint")),
+            false,
+        ));
+    }
+    if group == Group::BackgroundFilters && preferences.ui_style.theme_fonts().is_some() {
+        items.push((
+            Target::Setting(crate::state::THEME_FILTER_ROW),
+            "themeFilter",
+            Some("grid"),
+            Some(on_off(preferences.theme_filter)),
+            Some(language.t("themeFilterHint")),
+            false,
+        ));
+    }
     let mut y = top - state.scroll;
     for (target, title, icon, value, description, chevron) in items {
         let height = if description.is_some() { 90.7 } else { 72. };
@@ -6136,8 +6797,17 @@ fn accent_swatches(out: &mut Scene, state: &State, assets: &Assets) -> f32 {
         let y = 222. + row_index as f32 * 180. - s;
         for (column, index) in swatches.iter().copied().enumerate() {
             let rect = Rect::new(668. + column as f32 * pitch, y, size, size);
-            out.shadow(rect, size / 2., 14., 3., 0.18);
+            let theme = out.is_theme();
+            // Round swatches on glass; square tiles in a theme, the colour inside its frame.
+            let round = out.corner(size / 2.);
+            if !theme {
+                out.shadow(rect, round, 14., 3., 0.18);
+            }
             match swatch_colors(index) {
+                Some((a, b)) if theme => {
+                    out.glass(rect, 0.);
+                    out.draw.push(Draw::DiagonalShape(rect.inset(12.), 0., 0., c(a, 1.), c(b, 1.)))
+                }
                 Some((a, b)) => {
                     // A glass rim like the other settings controls, so dark colours still read.
                     let rim = rect.inset(-5.);
@@ -6147,8 +6817,10 @@ fn accent_swatches(out: &mut Scene, state: &State, assets: &Assets) -> f32 {
                         .push(Draw::DiagonalShape(rect, size / 2., 0., c(a, 1.), c(b, 1.)))
                 }
                 None => {
-                    out.glass(rect, size / 2.);
-                    out.border(rect, size / 2., 1.5, c(0xffffff, 0.22));
+                    out.glass(rect, round);
+                    if !theme {
+                        out.border(rect, size / 2., 1.5, c(0xffffff, 0.22));
+                    }
                     out.text(
                         language.t("stateOff"),
                         Rect::new(rect.x, rect.y + size / 2. - 12., size, 24.),
@@ -6159,13 +6831,18 @@ fn accent_swatches(out: &mut Scene, state: &State, assets: &Assets) -> f32 {
                 }
             }
             if index == current {
-                let check = Rect::new(rect.x + size - 26., rect.y + size - 26., 24., 24.);
-                out.shape(check, 12., c(0xf3f3f3, 1.));
+                let inset = if theme { 16. } else { 2. };
+                let check = Rect::new(rect.x + size - 24. - inset, rect.y + size - 24. - inset, 24., 24.);
+                out.shape(check, out.corner(12.), c(0xf3f3f3, 1.));
                 out.icon(assets, "check", check.inset(4.), c(0x333333, 1.));
             }
             let focused = state.focus == Target::Accent(index);
             if focused {
-                out.border(rect.inset(-6.), size / 2. + 6., 3.2, c(0xf0f0f0, 1.));
+                if theme {
+                    out.ring(rect, 0.);
+                } else {
+                    out.border(rect.inset(-6.), size / 2. + 6., 3.2, c(0xf0f0f0, 1.));
+                }
             }
             if focused || index == current {
                 let name = if index == 0 {
@@ -6584,8 +7261,11 @@ fn empty(out: &mut Scene, state: &State, assets: &Assets, content: EmptyState<'_
         hint,
         action,
     } = content;
-    out.shape(rect, 17.6, c(0xffffff, 0.02));
-    out.border(rect, 17.6, 1., c(0xffffff, 0.05));
+    // A theme frames the dock already: no faint rounded card round its hint.
+    if !out.is_theme() {
+        out.shape(rect, 17.6, c(0xffffff, 0.02));
+        out.border(rect, 17.6, 1., c(0xffffff, 0.05));
+    }
     let center = rect.x + rect.w / 2.;
     let top = rect.y
         + if action.is_some() {
@@ -6599,10 +7279,12 @@ fn empty(out: &mut Scene, state: &State, assets: &Assets, content: EmptyState<'_
         Rect::new(center - 17.6, top, 35.2, 35.2),
         c(0xd8d8d8, 0.60),
     );
+    // Large text sizes shrink the line to fit rather than run under the inputs beside it.
+    let (title, title_style) = assets.fit_line(title, text(24., 550, -0.035), rect.w - 64., 14.);
     out.text(
         title,
         Rect::new(rect.x + 32., top + 52., rect.w - 64., 31.),
-        text(24., 550, -0.035),
+        title_style,
         WHITE,
         true,
     );
@@ -7255,7 +7937,9 @@ fn ink_groups(draws: &[Draw], assets: &Assets) -> Vec<Rect> {
         let rect = match draw {
             Draw::Text(label, rect, style, color, centered) if color[3] > 0. => {
                 let width = assets.width(label, *style).min(rect.w);
-                let x = if *centered {
+                let x = if style.align_right {
+                    rect.x + rect.w - width
+                } else if *centered {
                     rect.x + (rect.w - width) / 2.
                 } else {
                     rect.x
@@ -7304,22 +7988,188 @@ fn ink_groups(draws: &[Draw], assets: &Assets) -> Vec<Rect> {
 /// One glass card per widget, hugging what it drew. With `connect`, widgets close to each other
 /// share one card that follows each widget's own width, with rounded inner corners: a wide
 /// greeting over a narrow forecast over wide notes gives a card wide, then narrow, then wide.
-fn widget_cards(boxes: &[Rect], connect: bool, frost: f32) -> Vec<Draw> {
+/// What a theme draws for joined panels: fill rects, frame strips, and the pieces whose
+/// top-left corner is a real corner of the outline.
+struct ThemeOutline {
+    fill: Vec<Rect>,
+    strips: Vec<Rect>,
+    tabs: Vec<Rect>,
+}
+
+/// `rect` without `hole`, as up to four rects.
+fn rect_minus(rect: Rect, hole: Rect) -> Vec<Rect> {
+    let (x0, y0) = (rect.x.max(hole.x), rect.y.max(hole.y));
+    let (x1, y1) = ((rect.x + rect.w).min(hole.x + hole.w), (rect.y + rect.h).min(hole.y + hole.h));
+    if x1 <= x0 || y1 <= y0 {
+        return vec![rect];
+    }
+    [
+        Rect::new(rect.x, rect.y, rect.w, y0 - rect.y),
+        Rect::new(rect.x, y1, rect.w, rect.y + rect.h - y1),
+        Rect::new(rect.x, y0, x0 - rect.x, y1 - y0),
+        Rect::new(x1, y0, rect.x + rect.w - x1, y1 - y0),
+    ]
+    .into_iter()
+    .filter(|piece| piece.w > 0.01 && piece.h > 0.01)
+    .collect()
+}
+
+/// One outline of `width` around pieces that meet at `joints`; with `step`, convex corners
+/// step in by one block twice, as in pixel art.
+fn theme_outline(pieces: &[Rect], joints: &[(usize, usize, bool)], width: f32, step: bool) -> ThemeOutline {
+    let w = width;
+    let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+    let inside = |rect: &Rect, (x, y): (f32, f32)| {
+        x >= rect.x - 0.01 && x <= rect.x + rect.w + 0.01 && y >= rect.y - 0.01 && y <= rect.y + rect.h + 0.01
+    };
+    let mut out = ThemeOutline { fill: Vec::new(), strips: Vec::new(), tabs: Vec::new() };
+    for (index, p) in pieces.iter().enumerate() {
+        let (r, b) = (p.x + p.w, p.y + p.h);
+        // A corner is convex when no other piece touches it.
+        let convex = |pt: (f32, f32)| {
+            !pieces.iter().enumerate().any(|(other, q)| other != index && inside(q, pt))
+        };
+        let corners = [convex((p.x, p.y)), convex((r, p.y)), convex((r, b)), convex((p.x, b))];
+        // Each side's spans, without what a joined piece covers (less the frame, so inner
+        // corners stay closed).
+        let mut sides: [Vec<(f32, f32)>; 4] = [
+            vec![(p.x, r)],
+            vec![(p.y, b)],
+            vec![(p.x, r)],
+            vec![(p.y, b)],
+        ];
+        for &(first, second, vertical) in joints {
+            let (side, other) = match (index == first, index == second, vertical) {
+                (true, _, true) => (2, second),
+                (_, true, true) => (0, first),
+                (true, _, false) => (1, second),
+                (_, true, false) => (3, first),
+                _ => continue,
+            };
+            let q = pieces[other];
+            let cut = if vertical { (q.x + w, q.x + q.w - w) } else { (q.y + w, q.y + q.h - w) };
+            sides[side] = sides[side]
+                .iter()
+                .flat_map(|&(a, z)| {
+                    if cut.1 <= a || cut.0 >= z {
+                        vec![(a, z)]
+                    } else {
+                        [(a, cut.0.max(a)), (cut.1.min(z), z)]
+                            .into_iter()
+                            .filter(|(s, e)| e - s > 0.01)
+                            .collect()
+                    }
+                })
+                .collect();
+        }
+        // Where a side ends at a convex corner: the step (or the crossing side) takes it.
+        let trim = if step { 2. * w } else { 0. };
+        for (side, spans) in sides.iter().enumerate() {
+            let (start_corner, end_corner) = match side {
+                0 => (corners[0], corners[1]),
+                1 => (corners[1], corners[2]),
+                2 => (corners[3], corners[2]),
+                _ => (corners[0], corners[3]),
+            };
+            let (lo, hi) = if side % 2 == 0 { (p.x, r) } else { (p.y, b) };
+            // Vertical sides give way to the horizontal ones at convex corners.
+            let cut = if side % 2 == 1 && !step { w } else { trim };
+            for &(mut a, mut z) in spans {
+                if start_corner && near(a, lo) {
+                    a += cut;
+                }
+                if end_corner && near(z, hi) {
+                    z -= cut;
+                }
+                if z - a <= 0.01 {
+                    continue;
+                }
+                out.strips.push(match side {
+                    0 => Rect::new(a, p.y, z - a, w),
+                    1 => Rect::new(r - w, a, w, z - a),
+                    2 => Rect::new(a, b - w, z - a, w),
+                    _ => Rect::new(p.x, a, w, z - a),
+                });
+            }
+        }
+        let mut fill = vec![*p];
+        for (corner, (cx, cy, sx, sy)) in
+            [(p.x, p.y, 1., 1.), (r, p.y, -1., 1.), (r, b, -1., -1.), (p.x, b, 1., -1.)].into_iter().enumerate()
+        {
+            if !corners[corner] {
+                continue;
+            }
+            if corner == 0 && sides[0].first().is_some_and(|&(a, _)| near(a, p.x)) {
+                out.tabs.push(*p);
+            }
+            if !step {
+                continue;
+            }
+            // The block one step in, and the two blocks of the notch outside it.
+            let block = |dx: f32, dy: f32| {
+                let x = if sx > 0. { cx + dx * w } else { cx - (dx + 1.) * w };
+                let y = if sy > 0. { cy + dy * w } else { cy - (dy + 1.) * w };
+                Rect::new(x, y, w, w)
+            };
+            out.strips.push(block(1., 1.));
+            for hole in [block(0., 0.), block(1., 0.), block(0., 1.)] {
+                fill = fill.into_iter().flat_map(|rect| rect_minus(rect, hole)).collect();
+            }
+        }
+        out.fill.extend(fill);
+    }
+    if step {
+        // Inner corners, where two pieces of different width meet, step too: the elbow
+        // moves one block out into the empty corner, as the outer corners step in.
+        for &(first, second, vertical) in joints {
+            let (a, b) = (pieces[first], pieces[second]);
+            // The seam, and each piece's extent along it: `a` before the seam, `b` after.
+            let (seam, a_lo, a_hi, b_lo, b_hi) = if vertical {
+                (a.y + a.h, a.x, a.x + a.w, b.x, b.x + b.w)
+            } else {
+                (a.x + a.w, a.y, a.y + a.h, b.y, b.y + b.h)
+            };
+            let mut corners = Vec::new();
+            // (position along the seam, direction to the empty side along it, toward `b`?)
+            if a_lo < b_lo - 0.01 {
+                corners.push((b_lo, -1., 1.));
+            } else if b_lo < a_lo - 0.01 {
+                corners.push((a_lo, -1., -1.));
+            }
+            if a_hi > b_hi + 0.01 {
+                corners.push((b_hi, 1., 1.));
+            } else if b_hi > a_hi + 0.01 {
+                corners.push((a_hi, 1., -1.));
+            }
+            for (along, e_along, e_across) in corners {
+                // Corner point and the direction of the empty quadrant, as (x, y).
+                let (cx, cy, ex, ey) = if vertical {
+                    (along, seam, e_along, e_across)
+                } else {
+                    (seam, along, e_across, e_along)
+                };
+                let cell = |x: f32, y: f32| Rect::new(x, y, w, w);
+                let x0 = if ex > 0. { cx - w } else { cx };
+                let y0 = if ey > 0. { cy - w } else { cy };
+                for hole in [cell(x0, y0), cell(x0 + ex * w, y0), cell(x0, y0 + ey * w)] {
+                    out.strips = out.strips.iter().flat_map(|strip| rect_minus(*strip, hole)).collect();
+                }
+                out.strips.push(cell(x0 + ex * w, y0 + ey * w));
+            }
+        }
+    }
+    out
+}
+
+/// Widget cards: each box padded, and boxes close together joined into one card.
+/// Returns the pieces (meeting exactly at their joints) and the joints.
+fn widget_pieces(boxes: &[Rect], connect: bool) -> (Vec<Rect>, Vec<(usize, usize, bool)>) {
     const PAD: f32 = 24.;
     const RADIUS: f32 = 28.;
-    // Content this close (between the words, before padding) shares one card.
     const JOIN: f32 = 72.;
-    // Far enough that an edge moved out by it never shows.
-    const FAR: f32 = 4000.;
-    // How far a rounded inner corner reaches into the pieces, over their rims.
-    const REACH: f32 = 14.;
-    let glass_tint = c(0x202020, 0.96);
-    let shade = c(0, frost.clamp(0., 0.9));
-    let line = c(0xffffff, 0.14);
     let gap_y = |a: &Rect, b: &Rect| (b.y - (a.y + a.h)).max(a.y - (b.y + b.h));
     let gap_x = |a: &Rect, b: &Rect| (b.x - (a.x + a.w)).max(a.x - (b.x + b.w));
     let mut pieces: Vec<Rect> = boxes.iter().map(|rect| rect.inset(-PAD)).collect();
-    // (first, second, vertical): first is the upper or the left one.
     let mut joints = Vec::new();
     if connect {
         for a in 0..boxes.len() {
@@ -7333,7 +8183,6 @@ fn widget_cards(boxes: &[Rect], connect: bool, frost: f32) -> Vec<Draw> {
             }
         }
     }
-    // Pieces meet halfway; sides that nearly line up are lined up, so no sliver steps show.
     for &(f, s, vertical) in &joints {
         let (mut p, mut q) = (pieces[f], pieces[s]);
         if vertical {
@@ -7374,6 +8223,19 @@ fn widget_cards(boxes: &[Rect], connect: bool, frost: f32) -> Vec<Draw> {
         pieces[f] = p;
         pieces[s] = q;
     }
+    (pieces, joints)
+}
+
+fn widget_cards(boxes: &[Rect], connect: bool, frost: f32) -> Vec<Draw> {
+    const RADIUS: f32 = 28.;
+    // Far enough that an edge moved out by it never shows.
+    const FAR: f32 = 4000.;
+    // How far a rounded inner corner reaches into the pieces, over their rims.
+    const REACH: f32 = 14.;
+    let glass_tint = c(0x202020, 0.96);
+    let shade = c(0, frost.clamp(0., 0.9));
+    let line = c(0xffffff, 0.14);
+    let (pieces, joints) = widget_pieces(boxes, connect);
     let mut out = Vec::new();
     for piece in &pieces {
         out.push(Draw::Shadow(*piece, RADIUS, 24., c(0, 0.18)));
@@ -7577,6 +8439,24 @@ fn widget_shadow(out: &mut Scene, state: &State, assets: &Assets, begin: usize) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_outline_joins_pieces_and_keeps_pixel_corners_clear() {
+        // Two pieces stacked, the lower one narrower: one outline, no line between them.
+        let pieces = [Rect::new(0., 0., 400., 100.), Rect::new(0., 100., 200., 100.)];
+        let outline = theme_outline(&pieces, &[(0, 1, true)], 6., true);
+        let crosses = |y: f32, x: f32| {
+            outline.strips.iter().any(|r| r.y <= y && y < r.y + r.h && r.x <= x && x < r.x + r.w)
+        };
+        assert!(!crosses(98., 100.), "no frame where the pieces meet");
+        assert!(crosses(97., 300.), "the frame under the wider piece");
+        // Nothing is filled in the outer step of a pixel corner.
+        let filled = |x: f32, y: f32| {
+            outline.fill.iter().any(|r| r.x <= x && x < r.x + r.w && r.y <= y && y < r.y + r.h)
+        };
+        assert!(!filled(1., 1.) && !filled(8., 1.) && !filled(1., 8.));
+        assert!(filled(200., 50.));
+    }
     use crate::model::{Input, InputMode, Preferences, demo_inventory};
 
     #[test]
@@ -7816,6 +8696,8 @@ mod tests {
 
     fn assets() -> Assets {
         Assets {
+            font_theme: Default::default(),
+            text_scale: Default::default(),
             root: PathBuf::new(),
             version: "test".into(),
             metrics: BTreeMap::from([
@@ -7861,7 +8743,7 @@ mod tests {
                     .iter()
                     .filter_map(|draw| match draw {
                         Draw::Text(label, rect, style, color, _)
-                            if (rect.y - 524.3).abs() < 0.001 =>
+                            if (rect.y - 608.3).abs() < 0.001 =>
                         {
                             Some((label, rect, style, color))
                         }
@@ -7879,7 +8761,7 @@ mod tests {
                     .iter()
                     .filter_map(|draw| match draw {
                         Draw::TintedImage(_, rect, _, _, color)
-                            if (rect.y - 527.8).abs() < 0.001 =>
+                            if (rect.y - 611.8).abs() < 0.001 =>
                         {
                             assert_eq!(color, parts[0].3);
                             Some(rect)
@@ -7904,7 +8786,8 @@ mod tests {
         let assets = assets();
         let mut state = State::new(Preferences::default());
         state.open(2);
-        state.section = 1;
+        state.section = crate::state::PICTURES_SECTION;
+        state.subpage = Some(Subpage::Gallery);
         let mut scene = Scene::new();
         settings(&mut scene, &state, &assets);
         let line = state.preferences.language.t("nasNotSetUp");
@@ -7924,6 +8807,10 @@ mod tests {
                 .any(|draw| matches!(draw, Draw::Glass(area, ..) if area.contains(x, y)))
         );
         // The row names the colour; its page shows every style as a large tile.
+        state.section = 1;
+        state.subpage = None;
+        let mut scene = Scene::new();
+        settings(&mut scene, &state, &assets);
         assert!(scene.draw.iter().any(|draw| matches!(draw,
             Draw::Text(value, ..) if value == crate::model::GRADIENT_STYLES[0].1)));
         state.subpage = Some(crate::state::Subpage::Colour("midnight".into()));

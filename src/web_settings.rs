@@ -119,6 +119,9 @@ fn fields() -> Vec<Field> {
             "Shadow strength",
             choice(ShadowStrength::ALL),
         ),
+        field("notes_right", "Widgets", "Notes on the right", Kind::Toggle),
+        field("theme_filter", "Backgrounds", "Theme filter on pictures", Kind::Toggle),
+        field("themed_icons", "Appearance", "Themed app icons", Kind::Toggle),
         field("color_emoji", "Widgets", "Colour emoji", Kind::Toggle),
         field("connect_widgets", "Widgets", "Connect widget tiles", Kind::Toggle),
         field("glass_frost", "Widgets", "Glass frost", numbers(&crate::model::GLASS_FROSTS, "%")),
@@ -133,6 +136,15 @@ fn fields() -> Vec<Field> {
         ),
         field("wallpaper_source", "Backgrounds", "Pictures from", choice(WallpaperSource::ALL)),
         field("wallpaper_fit", "Backgrounds", "Fit", choice(WallpaperFit::ALL)),
+        field("wallpaper_vignette", "Backgrounds", "Vignette", choice(crate::model::Vignette::ALL)),
+        field("wallpaper_effect", "Backgrounds", "Effect", choice(crate::model::PictureEffect::ALL)),
+        field(
+            "text_size",
+            "Appearance",
+            "Text size (%)",
+            Kind::Choice(crate::state::TEXT_SIZES.iter().map(|size| (json!(size), format!("{size} %"))).collect()),
+        ),
+        field("wallpaper_tone", "Backgrounds", "Colour tone", choice(crate::model::PictureTone::ALL)),
         field("wallpaper_cycle", "Backgrounds", "Change daily", Kind::Toggle),
         field("wallpaper_gradient", "Backgrounds", "Gradient", Kind::Toggle),
         field(
@@ -266,7 +278,7 @@ mod tests {
         apply(&mut preferences, "greeting_name", json!("  Anna\u{7} ")).unwrap();
         assert_eq!(preferences.greeting_name, "Anna");
         assert!(apply(&mut preferences, "slideshow_after", json!(7)).is_err());
-        assert!(apply(&mut preferences, "ui_style", json!("neon")).is_err());
+        assert!(apply(&mut preferences, "ui_style", json!("disco")).is_err());
         assert!(apply(&mut preferences, "slideshow_notes", json!("yes")).is_err());
         assert!(apply(&mut preferences, "slideshow_tilt_tenths", json!(30)).is_err());
         assert!(apply(&mut preferences, "webdav", json!({})).is_err());

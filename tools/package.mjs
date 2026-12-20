@@ -95,7 +95,7 @@ await fs.cp(path.join(out, 'assets'), path.join(stage, 'assets'), {
       'splash.png',
     ].includes(path.basename(source)) &&
     (!['wallpapers', 'thumbnails'].includes(path.basename(path.dirname(source))) ||
-      /^(?:midnight|ocean|forest|aurora|sky|plum|rose|wine|ember|sunset|gold|sand|slate|graphite)(?:-plain)?(?:@2x)?\.(?:jpg|glass\.png)$/.test(
+      /^(?:midnight|ocean|forest|aurora|sky|plum|rose|wine|ember|sunset|gold|sand|slate|graphite|(?:pixel|neon|c64|farm)-[a-z]+)(?:-plain)?(?:@2x)?\.(?:jpg|glass\.png)$/.test(
         path.basename(source),
       )) &&
     (highResolution || !source.endsWith('@2x.jpg')) &&

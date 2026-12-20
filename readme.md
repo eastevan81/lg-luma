@@ -1,46 +1,83 @@
 # LumaEast
 
-A personal fork of [Luma](https://github.com/ecklf/lg-luma) (app ID `com.east.luma`, installs beside
-the stock Luma). Additions in this fork:
+A fork of [Luma](https://github.com/ecklf/lg-luma), the native launcher for rooted LG webOS TVs.
+It installs beside the stock Luma (app ID `com.east.luma`) and adds themes, more background
+options, Home widgets and a phone link.
 
-- Greeting style: Classic, Nice, Rude, Naughty or Random (weather-aware headlines; Rude lines and
-  rules ported from [luma-webos-launcher](https://github.com/funnymataleao/luma-webos-launcher),
-  MIT). The headline styles need a weather location.
-- Settings › Appearance: accent colours and gradients for focus, selected buttons and the greeting;
-  widget shadow (soft shadow, outline, glow or glass card) and a 4K resolution setting
-  (experimental, applied on restart).
-- Home: the dock shows only your favorites, centred, and switched-on inputs as tiles after a
-  divider (an input can be kept off Home). Connected inputs are the first tiles of the app drawer;
-  there are no input pills in the top corner. The clock menu has Next background.
-- Settings: long pages show a thin scroll bar that fades out.
-- Slideshow: after a while without remote input (Off, 1, 2, 5, 10 or 15 minutes; default 5),
-  pictures show full screen, changing every 10 s to 5 min (default 20 s) with Crossfade, Zoom and
-  pan, Slide or Random, an optional corner clock and picture name. Any key ends it. While it runs,
-  Luma asks the TV to hold back its own screen saver (Settings › Appearance).
-- Backgrounds: one full-width row per option (Source, Select pictures, Refresh NAS, Picture fit,
-  Upload, Rotation, Next background picture, Gradient, Default colour), the info on glass, and a
-  gallery of every picture on the TV: uploads and the NAS pictures kept ready. Several uploads at
-  once, 4K uploads, random picture at start or every 15 minutes (shuffled: every picture once
-  before any repeats), pictures from a NAS over WebDAV (TV, NAS or both; folder browser; fill, fit
-  or stretch), storage use and load time. HDR PNG screenshots (PQ / BT.2020) are tone mapped;
-  downscaling uses Lanczos. Up to 20 NAS pictures are kept prepared on the TV, so the next one
-  shows at once. Fit shows black bars. Refresh NAS reads the folder again at once; a full scan
-  forgets chosen folders and kept pictures that are gone from the NAS.
-- Default colour: its own page with 14 named gradient tiles. Moving previews the colour, OK keeps
-  it and Back restores the old one. It shows when there is no picture yet or a picture is missing.
-- Appearance › Style: Glass (default), Tonal, Tiles, Minimal or High contrast, previewed live.
-- Slideshow: slow zoom and pan with a different path per picture, optional tilt and Fill screen,
-  and several transitions chosen at random (crossfade, slide, fade through black, zoom, wipe).
-  Luma holds off the TV screen saver while the slideshow runs.
-- 5-day forecast widget (Open-Meteo daily: highest and lowest temperature, sky, wind in m/s).
-- Girlfriend mode in the greeting: loving lines chosen by weather, time of day and weekday, with
-  her name (kept on the TV only) and her own lines from the phone.
-- System › Phone & web settings: a saved link on the home Wi-Fi for notes on Home (kept on
-  screen or with an expiry, deleted with the remote), her lines and the main settings. New link
-  stops the old one. Also NAS setup by phone, and System › Maintenance › Delete all data.
-- The favourites bar shows the last app list at start, with placeholders at the real tile spots.
-- Updates come from this repository: Homebrew feed
+## Thank you
+
+A big thank you to [Florentin Eckl (ecklf)](https://github.com/ecklf) and everyone who built
+Luma. It's a fast, beautiful launcher, and none of this fork would exist without it. All the
+good foundations are theirs; the rough edges here are mine. Thanks also to
+[luma-webos-launcher](https://github.com/funnymataleao/luma-webos-launcher) for the Rude greeting
+lines (MIT).
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="33%" align="center"><img src="docs/lumaeast/home-glass.jpg" alt="Home in Glass"><br>Glass</td>
+    <td width="33%" align="center"><img src="docs/lumaeast/home-pixel.jpg" alt="Home in Pixel"><br>Pixel</td>
+    <td width="33%" align="center"><img src="docs/lumaeast/home-pixellight.jpg" alt="Home in Pixel Light"><br>Pixel Light</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/lumaeast/home-neon.jpg" alt="Home in Neon City"><br>Neon City</td>
+    <td align="center"><img src="docs/lumaeast/home-c64.jpg" alt="Home in C64"><br>C64</td>
+    <td align="center"><img src="docs/lumaeast/home-harvest.jpg" alt="Home in Harvest"><br>Harvest</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/lumaeast/apps-neon.jpg" alt="Apps in Neon City"><br>Apps, Neon City icons</td>
+    <td align="center"><img src="docs/lumaeast/apps-pixel.jpg" alt="Apps in Pixel"><br>Apps, Pixel icons</td>
+    <td align="center"><img src="docs/lumaeast/apps-c64.jpg" alt="Apps in C64"><br>Apps, C64 icons</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/lumaeast/appearance-neon.jpg" alt="Appearance settings in Neon City"><br>Appearance settings</td>
+    <td align="center"><img src="docs/lumaeast/widgets-harvest.jpg" alt="Widget layout in Harvest"><br>Widget layout</td>
+    <td align="center"><img src="docs/lumaeast/apps-glass.jpg" alt="Apps in Glass"><br>Apps, Glass</td>
+  </tr>
+</table>
+
+All pictures, icons and theme art are drawn from code in this repository
+(`tools/theme-art.py`, `tools/theme-icons.py`); app logos belong to their owners.
+
+## What's different from Luma
+
+**Looks**
+- Styles: Glass (default), Tonal, Tiles, Minimal and High contrast.
+- Themes with their own fonts, frames, colours and art: Pixel, Pixel Light, Neon City, C64 and
+  Harvest (a cozy farm).
+- Themed app icons: the main apps (YouTube, Netflix, Prime Video, Disney+, Apple TV, Kodi,
+  Home Assistant, Alexa, Homebrew Channel, LG apps, HDMI) get drawn icons in each theme.
+  Can be switched off.
+- Accent colours and gradients for focus, buttons and the greeting; text size 80 to 150 %.
+
+**Backgrounds**
+- Pictures from the TV, a NAS over WebDAV, both, the theme's own art, or a plain colour.
+- Uploads (several at once, 4K), random or rotating pictures, a gallery of every picture.
+- Filters: gradient (Off, Subtle, Medium, Strong), vignette, colour tones (black and white,
+  sepia, cool, warm, faded, vivid, golden hour, teal and orange) and effects (film grain,
+  scanlines, soft glow). The theme filter gives photos big pixels, 16 colours or neon.
+
+**Home**
+- A widget grid: greeting, weather, 5-day forecast and notes, each up to 4 × 4 cells.
+- Greeting styles: Classic, Nice, Rude, Naughty, Random and girlfriend mode, chosen by weather,
+  time of day and weekday.
+- The dock shows your favourites and switched-on inputs.
+
+**Slideshow**
+- After a while without input, pictures go full screen with zoom, pan, tilt and transitions,
+  an optional clock and picture name.
+
+**Phone link**
+- A link on your home Wi-Fi for notes on Home (typed smileys become emoji), greeting lines,
+  NAS setup and the main settings. Home Assistant can post notes too.
+
+**Updates**
+- Updates come from this repository's Homebrew feed:
   `https://raw.githubusercontent.com/eastevan81/lg-luma/main/repo/repo.json`.
+
+Everything personal (names, addresses, keys) stays on the TV and is never part of this
+repository.
 
 ---
 
@@ -224,7 +261,7 @@ No custom repository needs to be added manually.
 On your computer, replace `TV_IP`:
 
 ```sh
-scp -O dist/com.east.luma_3.18.0_arm.ipk root@TV_IP:/tmp/luma.ipk
+scp -O dist/com.east.luma_3.25.0_arm.ipk root@TV_IP:/tmp/luma.ipk
 ssh root@TV_IP
 ```
 
@@ -422,7 +459,7 @@ checksum-pinned SDL-webOS library; both downloads are cached under `.build/`.
 Output:
 
 ```text
-dist/com.east.luma_3.18.0_arm.ipk
+dist/com.east.luma_3.25.0_arm.ipk
 dist/sha256sums
 dist/repo.json
 dist/app-icon-large.png

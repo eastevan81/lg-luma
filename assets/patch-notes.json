@@ -1,5 +1,134 @@
 [
   {
+    "version": "3.25.0",
+    "en": [
+      "Appearance shows Text size and Resolution directly; the Display page is gone",
+      "Resolution explains itself: 1080p runs smoother on older or slower TVs, 4K is sharper",
+      "Apps: the grid ends level with the settings menu, fades out at its edge and shows a scroll bar when more apps follow",
+      "Widgets: the Home preview ends level with the settings menu",
+      "Neon City icons have filled, glowing surfaces and are easier to recognise"
+    ],
+    "de": [
+      "Darstellung zeigt Textgröße und Auflösung direkt; die Seite Anzeige entfällt",
+      "Auflösung erklärt sich: 1080p läuft auf älteren oder langsameren Fernsehern flüssiger, 4K ist schärfer",
+      "Apps: das Raster endet auf Höhe des Einstellungsmenüs, blendet am Rand aus und zeigt eine Scrollleiste, wenn weitere Apps folgen",
+      "Widgets: die Home-Vorschau endet auf Höhe des Einstellungsmenüs",
+      "Die Neon-City-Symbole haben gefüllte, leuchtende Flächen und sind leichter zu erkennen"
+    ]
+  },
+  {
+    "version": "3.24.0",
+    "en": [
+      "New themes: Pixel Light (friendlier light blue panels) and Harvest (a cozy farm: wood, straw and leaf green)",
+      "Background › Pictures from › Theme art: each theme steps through its own pictures, now 10 more (morning, night, sunrise, frost, market, sea, farm)",
+      "Vignette: Off, Low, Medium and Strong",
+      "Colour tones: Warm, Faded, Vivid, Golden hour and Teal and orange",
+      "Background effects: Film grain, Scanlines and Soft glow",
+      "Fix: the themes' own pictures are now part of the app; before, the TV showed a plain gradient instead"
+    ],
+    "de": [
+      "Neue Themes: Pixel Hell (freundlichere hellblaue Felder) und Ernte (ein gemütlicher Hof: Holz, Stroh und Blattgrün)",
+      "Hintergrund › Bilder von › Theme-Bilder: jedes Theme wechselt durch seine eigenen Bilder, jetzt 10 mehr (Morgen, Nacht, Sonnenaufgang, Frost, Markt, Meer, Hof)",
+      "Vignette: Aus, Leicht, Mittel und Stark",
+      "Farbtöne: Warm, Verblasst, Kräftig, Goldene Stunde und Petrol und Orange",
+      "Hintergrund-Effekte: Filmkorn, TV-Zeilen und Weicher Schein",
+      "Fehler behoben: die eigenen Bilder der Themes sind jetzt Teil der App; vorher zeigte der Fernseher stattdessen einen einfachen Verlauf"
+    ]
+  },
+  {
+    "version": "3.23.0",
+    "en": [
+      "Themed app icons: in Pixel, Neon City and C64, YouTube, Netflix, Prime Video, Disney+, Apple TV, Kodi, Home Assistant, Alexa, Glasshouse, Homebrew Channel and LG Apps get drawn icons of their own (Appearance › Widget look › Themed app icons)",
+      "Themes: app tiles are square",
+      "Gradient: Off, Subtle, Medium and Strong",
+      "Text size up to 150 %",
+      "Home Assistant keeps its key: switching it off and on again no longer breaks the saved address",
+      "Typed smileys such as :) :D <3 become emoji in notes and lines",
+      "Widgets grow to 4 rows tall, moving up when they need the room",
+      "Pixel: inner corners where two panels join step like the outer ones"
+    ],
+    "de": [
+      "Theme-App-Icons: In Pixel, Neon City und C64 bekommen YouTube, Netflix, Prime Video, Disney+, Apple TV, Kodi, Home Assistant, Alexa, Glasshouse, Homebrew Channel und LG Apps eigene gezeichnete Icons (Darstellung › Widget-Stil › Theme-App-Icons)",
+      "Themes: App-Kacheln sind eckig",
+      "Verlauf: Aus, Dezent, Mittel und Stark",
+      "Textgröße bis 150 %",
+      "Home Assistant behält seinen Schlüssel: Aus- und wieder Einschalten macht die gespeicherte Adresse nicht mehr ungültig",
+      "Getippte Smileys wie :) :D <3 werden in Notizen und Zeilen zu Emoji",
+      "Widgets werden bis zu 4 Reihen hoch und rücken dafür nach oben",
+      "Pixel: Innenecken zwischen zwei Feldern sind gestuft wie die Außenecken"
+    ]
+  },
+  {
+    "version": "3.22.0",
+    "en": [
+      "Background › Pictures from › Plain colour: no picture, just the theme's own screen colour (the C64 blue) or the default colour",
+      "Changing a background filter or the text size now redraws the whole screen at once",
+      "C64: no flicker with the vignette, and the Home lines and cursor find a free place",
+      "Themes: the Widgets page, the input tiles and the colour swatches follow the theme, square and framed",
+      "Pixel: yellow frames, the focus ring white",
+      "Neon City: frame lines equally thick on every side, the focus glow no longer tints colours"
+    ],
+    "de": [
+      "Hintergrund › Bilder von › Nur Farbe: kein Bild, nur die Bildschirmfarbe des Themes (das C64-Blau) oder die Standardfarbe",
+      "Eine Änderung an Hintergrundfiltern oder Textgröße zeichnet jetzt sofort den ganzen Bildschirm neu",
+      "C64: kein Flackern mehr mit Vignette, die Zeilen und der Cursor auf Home finden einen freien Platz",
+      "Themes: Widgets-Seite, Eingangskacheln und Farbfelder folgen dem Theme, eckig und gerahmt",
+      "Pixel: gelbe Rahmen, der Fokusrahmen weiß",
+      "Neon City: Rahmenlinien auf allen Seiten gleich dick, der Fokus-Schein färbt Farben nicht mehr um"
+    ]
+  },
+  {
+    "version": "3.21.0",
+    "en": [
+      "Themes: widgets close together share one frame, the clock and its menu follow the theme, and Pixel frames no longer touch or show stray corners",
+      "C64: the screen gets its border, the computer's own lines and a blinking cursor",
+      "Background filters (Background › Background filters): gradient, vignette, colour tone (black and white, sepia, cool) and the theme filter",
+      "Softer Pixel filter: pictures stay recognisable",
+      "Text size from 80 to 120 % (Appearance › Display › Text size)",
+      "Tooltips: rest on a setting for a moment to see what it does",
+      "Colour grids: Left moves along the row and leaves only from its first colour"
+    ],
+    "de": [
+      "Themes: nahe Widgets teilen sich einen Rahmen, die Uhr und ihr Menü folgen dem Theme, und Pixel-Rahmen berühren sich nicht mehr und zeigen keine losen Ecken",
+      "C64: der Bildschirm bekommt seinen Rand, die Zeilen des Computers und einen blinkenden Cursor",
+      "Hintergrundfilter (Hintergrund › Hintergrundfilter): Verlauf, Vignette, Farbton (schwarz-weiß, Sepia, kühl) und der Theme-Filter",
+      "Weicherer Pixel-Filter: Bilder bleiben erkennbar",
+      "Textgröße von 80 bis 120 % (Darstellung › Anzeige › Textgröße)",
+      "Tooltips: kurz auf einer Einstellung bleiben, um zu sehen, was sie macht",
+      "Farbraster: Links wandert durch die Reihe und verlässt sie erst bei der ersten Farbe"
+    ]
+  },
+  {
+    "version": "3.20.0",
+    "en": [
+      "Three new themes under Appearance › Style: Pixel, Neon City and C64, each with its own font, frames and colours",
+      "Five new backgrounds drawn for the themes: Pixel dusk, Pixel lake, Neon city, Neon alley and C64 land",
+      "Theme filter: your own pictures get the theme's look, pixelated, with scanlines or in C64 colours (Appearance › Widget look › Theme filter)"
+    ],
+    "de": [
+      "Drei neue Themes unter Darstellung › Stil: Pixel, Neon City und C64, jedes mit eigener Schrift, eigenen Rahmen und Farben",
+      "Fünf neue Hintergründe für die Themes: Pixel dusk, Pixel lake, Neon city, Neon alley und C64 land",
+      "Theme-Filter: Deine eigenen Bilder bekommen den Look des Themes, verpixelt, mit Scanlines oder in C64-Farben (Darstellung › Widget-Stil › Theme-Filter)"
+    ]
+  },
+  {
+    "version": "3.19.0",
+    "en": [
+      "New Pictures menu: the gallery, NAS folders and phone uploads now have their own place; Background fits on one screen",
+      "The gallery is its own page with every picture",
+      "Notes can be aligned left or right (Widgets › Notes › Alignment)",
+      "Settings › Apps shows smaller icons, four a row, with the app name below",
+      "The TV's own screen saver no longer interrupts the slideshow; its setting is switched back afterwards"
+    ],
+    "de": [
+      "Neues Menü Bilder: Galerie, NAS-Ordner und Handy-Upload haben jetzt ihren eigenen Platz; Hintergrund passt auf einen Bildschirm",
+      "Die Galerie ist eine eigene Seite mit allen Bildern",
+      "Notizen lassen sich links oder rechts ausrichten (Widgets › Notizen › Ausrichtung)",
+      "Einstellungen › Apps zeigt kleinere Symbole, vier pro Reihe, mit dem App-Namen darunter",
+      "Der TV-eigene Bildschirmschoner unterbricht die Diashow nicht mehr; seine Einstellung wird danach zurückgesetzt"
+    ]
+  },
+  {
     "version": "3.18.0",
     "en": [
       "Glass tiles fit what each widget shows, and widgets close together join into one tile with rounded inner corners (Appearance › Widget look › Connect widget tiles)",

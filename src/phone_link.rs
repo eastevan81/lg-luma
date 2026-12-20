@@ -85,8 +85,11 @@ pub struct Line {
 #[serde(default)]
 pub struct PhoneData {
     pub token: String,
-    /// A second key only for Home Assistant: `POST /<key>/notify`. Empty: off.
+    /// A second key only for Home Assistant: `POST /<key>/notify`. Made once and kept, so
+    /// Home Assistant's saved address keeps working.
     pub home_assistant: String,
+    /// Home Assistant switched off: its key is kept for when it is switched on again.
+    pub home_assistant_off: bool,
     pub notes: Vec<Note>,
     /// Own lines for girlfriend mode.
     pub lines: Vec<Line>,
@@ -96,6 +99,11 @@ pub struct PhoneData {
 }
 
 impl PhoneData {
+    /// The key Home Assistant posts with, or empty while it is off.
+    pub fn home_assistant_key(&self) -> &str {
+        if self.home_assistant_off { "" } else { &self.home_assistant }
+    }
+
     pub fn path(preferences: &Path) -> PathBuf {
         preferences.with_extension("phone.json")
     }
@@ -260,7 +268,55 @@ fn clean(text: &str, limit: usize, lines: bool) -> Result<String, String> {
     if text.chars().count() > limit {
         return Err(format!("Keep it under {limit} characters."));
     }
-    Ok(text)
+    Ok(smileys(&text))
+}
+
+/// Typed smileys such as :) or <3 become emoji. Only whole words: a time like 10:30 or a
+/// link stays as it is.
+pub fn smileys(text: &str) -> String {
+    const SMILEYS: [(&str, &str); 22] = [
+        (":)", "🙂"),
+        (":-)", "🙂"),
+        ("(:", "🙂"),
+        (":D", "😄"),
+        (":-D", "😄"),
+        ("xD", "😆"),
+        ("XD", "😆"),
+        (";)", "😉"),
+        (";-)", "😉"),
+        (":(", "🙁"),
+        (":-(", "🙁"),
+        (":'(", "😢"),
+        (":P", "😛"),
+        (":p", "😛"),
+        (":-P", "😛"),
+        (":O", "😮"),
+        (":o", "😮"),
+        (":*", "😘"),
+        ("<3", "❤️"),
+        (":/", "😕"),
+        ("B)", "😎"),
+        ("^^", "😊"),
+    ];
+    let mut out = String::with_capacity(text.len());
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        match SMILEYS.iter().find(|(typed, _)| *typed == word.as_str()) {
+            Some((_, emoji)) => out.push_str(emoji),
+            None => out.push_str(word),
+        }
+        word.clear();
+    };
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            flush(&mut word, &mut out);
+            out.push(ch);
+        } else {
+            word.push(ch);
+        }
+    }
+    flush(&mut word, &mut out);
+    out
 }
 
 /// A change from the page, for the main loop to check and apply.
@@ -688,6 +744,13 @@ fn read_action(
 mod tests {
     use super::*;
     use std::io::{Read, Write};
+
+    #[test]
+    fn typed_smileys_become_emoji_but_times_and_links_stay() {
+        assert_eq!(super::smileys("Hi :) see you <3"), "Hi 🙂 see you ❤️");
+        assert_eq!(super::smileys(":D\nxD"), "😄\n😆");
+        assert_eq!(super::smileys("at 10:30 http://a.b/:)x"), "at 10:30 http://a.b/:)x");
+    }
 
     #[test]
     fn notes_expire_pinned_ones_stay_and_text_is_checked() {

@@ -164,7 +164,8 @@ fn drawer_app_names_default_off_and_toggle_persists_with_compact_layout_restored
                 .map(|c| c.rect.y + c.rect.h)
                 .fold(0., f32::max);
             let padding = if enabled { 64. } else { 24. };
-            assert!((1080. - bottom - padding).abs() < 0.001);
+            // The drawer ends level with the settings menu's last row.
+            assert!((crate::state::menu_bottom() - bottom - padding).abs() < 0.001);
         }
     }
 }
@@ -320,7 +321,7 @@ fn drawer_scroll_reveals_last_app_name_with_bottom_padding() {
                     _ => None,
                 })
                 .unwrap();
-            assert!((1080. - label.y - label.h - 24.).abs() < 0.001);
+            assert!((crate::state::menu_bottom() - label.y - label.h - 24.).abs() < 0.001);
             let previous = state.scroll;
             state.wheel_scroll(&rendered.controls, None, 0, -1000);
             assert!((state.scroll - previous).abs() < 0.001);

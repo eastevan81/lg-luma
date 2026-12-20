@@ -8,8 +8,10 @@
 //! Luma runs as an app user and may not register for its app ID (3.18.0: "Permission denied"),
 //! so `tv/screensaver.sh` does it as root, started once through Homebrew Channel's exec. It
 //! answers no only while the marker file exists and Luma runs. Luma creates the marker when a
-//! slideshow starts and removes it when the slideshow ends. Every step is written to
-//! /tmp/luma-screensaver.log.
+//! slideshow starts and removes it when the slideshow ends. This TV starts its screen saver even
+//! after a no, so the watcher also switches the TV's screen saver setting off while the marker
+//! exists and restores it afterwards. Luma starts the watcher at launch, so it already listens
+//! when the first slideshow starts. Every step is written to /tmp/luma-screensaver.log.
 
 #[cfg_attr(
     not(all(feature = "webos", target_os = "linux", target_arch = "arm")),
@@ -34,6 +36,15 @@ pub struct Holder {
 }
 
 impl Holder {
+    /// Starts the root watcher once per run, before any slideshow (it replaces an older one).
+    pub fn start(&mut self) {
+        #[cfg(all(feature = "webos", target_os = "linux", target_arch = "arm"))]
+        if !self.started {
+            self.started = true;
+            start_watcher();
+        }
+    }
+
     /// Answer no to the screen saver (`true`, while the slideshow runs) or let it start.
     pub fn hold(&mut self, hold: bool) {
         if self.hold != hold {

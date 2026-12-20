@@ -72,7 +72,9 @@ fn background_rows_are_full_width_and_scroll_with_the_page_in_every_language() {
         for target in State::background_rows() {
             let old = before.iter().find(|c| c.target == target).unwrap();
             let new = after.iter().find(|c| c.target == target).unwrap();
-            assert_eq!((old.rect.x, old.rect.w, old.rect.h), (640., 1120., 72.));
+            assert_eq!((old.rect.x, old.rect.w), (640., 1120.));
+            // Rows with a hint are taller.
+            assert!(old.rect.h == 72. || old.rect.h == 90.7, "{}", old.rect.h);
             assert!((old.rect.y - new.rect.y - 100.).abs() < 0.01);
             assert!(new.scrollable);
         }
@@ -164,27 +166,25 @@ fn gradient_toggle_is_saved_stable_and_switches_bundled_and_uploaded_images() {
     let mut state = ready();
     state.open(2);
     state.section = 1;
-    state.focus = Target::WallpaperGradient;
+    // Background › Background filters › Gradient.
+    state.focus = Target::Group(crate::state::Group::BackgroundFilters);
+    state.activate();
+    assert_eq!(state.focus, Target::WallpaperGradient);
     state.scroll = 300.;
     let defaults: crate::model::Preferences = serde_json::from_str("{}").unwrap();
     assert!(defaults.wallpaper_gradient);
     for language in crate::i18n::Language::ALL {
         state.preferences.language = language;
         let before = controls(&state);
-        // On, then subtle (only uploaded photos change), then off.
-        assert_eq!(
-            state.activate(),
-            vec![Effect::Save, Effect::PrepareSubtleWallpapers]
-        );
-        assert!(state.preferences.wallpaper_gradient && state.preferences.subtle_photo_gradient);
-        assert!(
-            matches!(&scene(&state).draw[0], Draw::Image(path, ..) if path.ends_with("midnight.jpg"))
-        );
+        // Strong (the default), then off, subtle (only uploaded photos change), medium.
         assert_eq!(state.activate(), vec![Effect::Save]);
         assert!(!state.preferences.wallpaper_gradient);
         assert_eq!(state.focus, Target::WallpaperGradient);
         assert_eq!(state.scroll, 300.);
-        assert!(state.overlay.is_none() && state.subpage.is_none());
+        assert!(
+            state.overlay.is_none()
+                && state.subpage == Some(crate::state::Subpage::Group(crate::state::Group::BackgroundFilters))
+        );
         let rendered = scene(&state);
         assert!(
             matches!(&rendered.draw[0], Draw::Image(path, ..) if path.ends_with("midnight-plain.jpg"))
@@ -199,20 +199,42 @@ fn gradient_toggle_is_saved_stable_and_switches_bundled_and_uploaded_images() {
         let saved = serde_json::to_string(&state.preferences).unwrap();
         let restored: crate::model::Preferences = serde_json::from_str(&saved).unwrap();
         assert!(!restored.wallpaper_gradient);
+        assert_eq!(
+            state.activate(),
+            vec![Effect::Save, Effect::PrepareSubtleWallpapers]
+        );
+        assert!(state.preferences.wallpaper_gradient && state.preferences.subtle_photo_gradient);
+        assert!(
+            matches!(&scene(&state).draw[0], Draw::Image(path, ..) if path.ends_with("midnight.jpg"))
+        );
+        // Medium: the subtle picture and more shade drawn over it.
         assert_eq!(state.activate(), vec![Effect::Save]);
-        assert!(!state.preferences.subtle_photo_gradient);
+        assert!(state.preferences.gradient_medium);
+        assert!(matches!(&scene(&state).draw[1], Draw::RoundedGradient(..)));
+        assert_eq!(state.activate(), vec![Effect::Save]);
+        assert!(!state.preferences.subtle_photo_gradient && !state.preferences.gradient_medium);
         assert!(
             matches!(&scene(&state).draw[0], Draw::Image(path, ..) if path.ends_with("midnight.jpg"))
         );
     }
+    // The filters page fits on one screen.
+    state.scroll = 0.;
     state.direction(Direction::Down, &controls(&state));
-    assert_eq!(state.focus, Target::BackgroundColour);
+    assert_eq!(state.focus, Target::Setting(crate::state::VIGNETTE_ROW));
     state.direction(Direction::Up, &controls(&state));
     assert_eq!(state.focus, Target::WallpaperGradient);
+    // Left goes back to the Background page, onto the filters row.
+    state.direction(Direction::Left, &controls(&state));
+    assert_eq!(state.focus, Target::Group(crate::state::Group::BackgroundFilters));
+    state.direction(Direction::Down, &controls(&state));
+    assert_eq!(state.focus, Target::BackgroundColour);
+    state.focus = Target::WallpaperGradient;
     let mut item = custom(1);
     item.has_subtle = true;
     state.preferences.background = item.id.clone();
     state.set_wallpapers(vec![item]);
+    // Strong, off, then subtle.
+    state.activate();
     state.activate();
     assert!(
         matches!(&scene(&state).draw[0], Draw::Image(path, ..) if path.ends_with("subtle.jpg"))
@@ -222,6 +244,9 @@ fn gradient_toggle_is_saved_stable_and_switches_bundled_and_uploaded_images() {
     assert!(
         matches!(&scene(&state).draw[0], Draw::Image(path, ..) if path.ends_with("wallpaper.jpg"))
     );
+    // Medium, strong, then off.
+    state.activate();
+    state.activate();
     state.activate();
     assert!(
         matches!(&scene(&state).draw[0], Draw::Image(path, ..) if path.ends_with("original.jpg"))
@@ -331,7 +356,7 @@ fn former_exclusions_are_ignored_and_only_the_on_off_state_is_saved() {
 fn upload_is_modal_and_close_restores_its_exact_parent() {
     let mut state = ready();
     state.open(2);
-    state.section = 1;
+    state.section = crate::state::PICTURES_SECTION;
     state.focus = Target::Setting(crate::state::NAS_POOL_ROW);
     state.direction(Direction::Down, &controls(&state));
     assert_eq!(state.focus, Target::UploadWallpaper);
@@ -347,7 +372,7 @@ fn upload_is_modal_and_close_restores_its_exact_parent() {
     state.activate();
     assert!(state.overlay.is_none());
     assert_eq!(state.focus, Target::UploadWallpaper);
-    assert_eq!(state.section, 1);
+    assert_eq!(state.section, crate::state::PICTURES_SECTION);
     state.direction(Direction::Up, &controls(&state));
     assert_eq!(state.focus, Target::Setting(crate::state::NAS_POOL_ROW));
 }
@@ -435,7 +460,8 @@ fn upload_instructions_are_ordered_and_only_the_displayed_url_loses_its_slash() 
 fn backgrounds_page_scrolls_as_a_whole_inside_its_clip() {
     let mut state = ready();
     state.open(2);
-    state.section = 1;
+    state.section = crate::state::PICTURES_SECTION;
+    state.subpage = Some(crate::state::Subpage::Gallery);
     state.set_wallpapers((1..=16).map(custom).collect());
     let before = controls(&state);
     state.wheel_scroll(&before, Some((1000., 600.)), 0, -3);
@@ -458,7 +484,7 @@ fn backgrounds_page_scrolls_as_a_whole_inside_its_clip() {
         );
         assert!(!new.scrollable);
     }
-    for target in [Target::UploadWallpaper, Target::Background(3)] {
+    for target in [Target::Background(3)] {
         let old = before.iter().find(|c| c.target == target).unwrap();
         let new = scrolled
             .controls
@@ -485,13 +511,13 @@ fn scrolled_backgrounds_cannot_capture_header_or_sidebar_pointer_hits() {
     let gallery = controls(&state);
     let upload = gallery
         .iter()
-        .find(|c| c.target == Target::UploadWallpaper)
+        .find(|c| c.target == Target::BackgroundColour)
         .unwrap()
         .rect;
     let (x, y) = upload.center();
     assert_eq!(
         state.hit_test(&gallery, x, y),
-        Some(Target::UploadWallpaper)
+        Some(Target::BackgroundColour)
     );
     // Source has scrolled under the header: it cannot be hit there.
     let source = gallery
@@ -513,7 +539,8 @@ fn scrolled_backgrounds_cannot_capture_header_or_sidebar_pointer_hits() {
 fn remote_background_focus_stays_below_the_fixed_upload_action() {
     let mut state = ready();
     state.open(2);
-    state.section = 1;
+    state.section = crate::state::PICTURES_SECTION;
+    state.subpage = Some(crate::state::Subpage::Gallery);
     state.set_wallpapers((1..=18).map(custom).collect());
     state.focus = Target::Background(2);
     for _ in 0..5 {
@@ -531,15 +558,17 @@ fn remote_background_focus_stays_below_the_fixed_upload_action() {
         }
     }
     assert_eq!(state.focus, Target::Background(2));
+    // The top row: Up stays in the gallery (Back leaves it).
     state.direction(Direction::Up, &controls(&state));
-    assert_eq!(state.focus, Target::UploadWallpaper);
+    assert_eq!(state.focus, Target::Background(2));
 }
 
 #[test]
 fn custom_gallery_navigation_reveals_whole_cards_in_incomplete_rows() {
     let mut state = ready();
     state.open(2);
-    state.section = 1;
+    state.section = crate::state::PICTURES_SECTION;
+    state.subpage = Some(crate::state::Subpage::Gallery);
     state.set_wallpapers((1..=10).map(custom).collect());
     state.focus = Target::Background(7);
     state.direction(Direction::Right, &controls(&state));
@@ -568,7 +597,8 @@ fn custom_gallery_navigation_reveals_whole_cards_in_incomplete_rows() {
 fn upload_discovery_does_not_apply_and_custom_selection_uses_immutable_paths() {
     let mut state = ready();
     state.open(2);
-    state.section = 1;
+    state.section = crate::state::PICTURES_SECTION;
+    state.subpage = Some(crate::state::Subpage::Gallery);
     let item = custom(1);
     state.set_wallpapers(vec![item.clone()]);
     assert_eq!(state.preferences.background, "midnight");
@@ -609,7 +639,8 @@ fn upload_discovery_does_not_apply_and_custom_selection_uses_immutable_paths() {
 fn catalog_updates_keep_the_focused_image_and_pointer_geometry_stationary() {
     let mut state = ready();
     state.open(2);
-    state.section = 1;
+    state.section = crate::state::PICTURES_SECTION;
+    state.subpage = Some(crate::state::Subpage::Gallery);
     let item = custom(1);
     state.set_wallpapers(vec![item.clone()]);
     state.focus = Target::Background(0);
@@ -635,7 +666,8 @@ fn background_popup_is_modal_lifts_the_same_thumbnail_and_restores_its_parent() 
     let mut state = ready();
     state.set_wallpapers(vec![custom(1)]);
     state.open(2);
-    state.section = 1;
+    state.section = crate::state::PICTURES_SECTION;
+    state.subpage = Some(crate::state::Subpage::Gallery);
     state.focus = Target::Background(0);
     let before = controls(&state)
         .into_iter()
@@ -750,7 +782,8 @@ fn uploaded_deletion_is_single_flight_handles_failures_and_keeps_unrelated_focus
 fn filtered_bundled_entries_do_not_misidentify_custom_thumbnails_or_popup_parents() {
     let mut state = ready();
     state.open(2);
-    state.section = 1;
+    state.section = crate::state::PICTURES_SECTION;
+    state.subpage = Some(crate::state::Subpage::Gallery);
     state.preferences.deleted_backgrounds = BACKGROUNDS
         .iter()
         .filter(|(id, _)| *id != "midnight")
@@ -778,7 +811,8 @@ fn filtered_bundled_entries_do_not_misidentify_custom_thumbnails_or_popup_parent
 fn removed_popup_entry_closes_safely_and_preference_sanitizing_protects_the_selection() {
     let mut state = ready();
     state.open(2);
-    state.section = 1;
+    state.section = crate::state::PICTURES_SECTION;
+    state.subpage = Some(crate::state::Subpage::Gallery);
     state.set_wallpapers(vec![custom(1)]);
     state.focus = Target::Background(0);
     state.options();

@@ -532,6 +532,11 @@ pub struct Renderer {
     text_embolden: f32,
     /// Emoji as colour pictures instead of one-colour outlines.
     color_emoji: bool,
+    /// A theme's fonts in place of Inter (Settings › Appearance › Style).
+    font_theme: Option<crate::model::FontTheme>,
+    /// The theme's filter over background pictures; textures are rebuilt when it changes.
+    picture_look: crate::model::PictureLook,
+    text_scale: f32,
     buffer: GLuint,
     vao: GLuint,
     /// Whether meshes have their own vertex array objects (see vector::use_vertex_arrays).
@@ -559,6 +564,9 @@ pub struct Renderer {
     rotation: f32,
     smooth: bool,
     frame: u64,
+    /// The last frame drawn whole: a partial frame skips what lies outside its damage, so
+    /// only pictures a whole frame left out are really unused.
+    full_frame: u64,
     stats: RenderStats,
     pub info: GraphicsInfo,
 }
@@ -759,6 +767,9 @@ impl Renderer {
             text_program,
             text_embolden,
             color_emoji: false,
+            font_theme: None,
+            picture_look: crate::model::PictureLook::default(),
+            text_scale: 1.,
             buffer,
             vao,
             vertex_arrays,
@@ -782,6 +793,7 @@ impl Renderer {
             rotation: 0.,
             smooth: false,
             frame: 0,
+            full_frame: 0,
             stats: RenderStats::new(Size::HD),
             info: GraphicsInfo {
                 vendor: gl_string(gl::VENDOR),
@@ -799,6 +811,40 @@ impl Renderer {
         if self.color_emoji != color {
             self.color_emoji = color;
             self.text_runs.clear();
+        }
+    }
+
+    /// A theme's fonts, or Inter (None); cached text runs are rebuilt.
+    /// Returns whether it changed: then the whole screen must be drawn again.
+    pub fn set_font_theme(&mut self, theme: Option<crate::model::FontTheme>, scale: f32) -> bool {
+        let changed = self.font_theme != theme || self.text_scale != scale;
+        if changed {
+            self.font_theme = theme;
+            self.text_scale = scale;
+            self.text_runs.clear();
+        }
+        changed
+    }
+
+    /// The filter a theme lays over background pictures (filtered textures load on demand).
+    /// Returns whether it changed: then the whole screen must be drawn again, or the parts
+    /// a partial frame leaves alone keep the old look.
+    pub fn set_picture_look(&mut self, look: crate::model::PictureLook) -> bool {
+        let changed = self.picture_look != look;
+        self.picture_look = look;
+        changed
+    }
+
+    /// The font and pixel size text of this style draws with: Inter's weight, or the theme's
+    /// font, scaled so lines keep about Inter's length.
+    fn text_face(&self, style: &TextStyle, size: f32) -> (u16, f32) {
+        let size = size * self.text_scale;
+        match self.font_theme {
+            Some(theme) => {
+                let (id, scaled) = theme.face(style.size);
+                (id, size * scaled / style.size.max(0.001))
+            }
+            None => (style.weight + if style.size >= 32. { 1000 } else { 0 }, size),
         }
     }
 
@@ -1597,7 +1643,7 @@ impl Renderer {
     ) -> TextKey {
         TextKey {
             text: text.into(),
-            weight: style.weight,
+            weight: self.text_face(&style, size_f).0,
             layout: [
                 size_f.to_bits(),
                 style.tracking.to_bits(),
@@ -1619,6 +1665,7 @@ impl Renderer {
         if let Draw::Text(text, rect, style, _, centered) = command {
             let scale = self.stats.viewport.text_scale();
             let size = physical_font_size(style.size, scale, self.stats.font_size_snapping);
+            let size = self.text_face(style, size).1;
             let key = self.text_key(text, *rect, *style, *centered, size);
             if let Some(run) = self.text_runs.get(&key)
                 && let Some([left, right, offset]) = run.x_extent
@@ -1636,11 +1683,13 @@ impl Renderer {
         let viewport = self.stats.viewport;
         // Keep layout logical, but use the same pixel-sized em for metrics and
         // outlines. The effective size in TextKey separates density-dependent runs.
-        let size_f = physical_font_size(
+        let layout_size = physical_font_size(
             style.size,
             viewport.text_scale(),
             self.stats.font_size_snapping,
         );
+        // A theme font draws at its own size; lines keep Luma's height.
+        let (font_id, size_f) = self.text_face(&style, layout_size);
         self.stats.max_logical_font_px = self.stats.max_logical_font_px.max(size_f);
         self.stats.max_physical_font_px = self
             .stats
@@ -1675,13 +1724,20 @@ impl Renderer {
             .collect::<String>();
         // Preserve the view's optical-font choice even if quantization crosses
         // the 32px threshold. The choice is also part of the run cache key.
-        let font_id = style.weight + if style.size >= 32. { 1000 } else { 0 };
         let cjk_id = if style.weight >= 500 { 2500 } else { 2400 };
         let hangul_id = cjk_id + 1000;
         if !self.ensure_font(font_id) {
             self.stats.glyph_failures += text.chars().count();
             return;
         }
+        // A theme font lacks arrows, accents and symbols Inter has: those come from Inter.
+        let inter_id = style.weight + if style.size >= 32. { 1000 } else { 0 };
+        let inter_ready = font_id != inter_id
+            && text.chars().any(|c| {
+                !c.is_ascii_control()
+                    && self.fonts.get(&font_id).is_some_and(|f| f.lookup_glyph_index(c) == 0)
+            })
+            && self.ensure_font(inter_id);
         let (mut needs_cjk, mut needs_hangul, mut needs_emoji) = (false, false, false);
         for c in text.chars() {
             if !c.is_ascii_control() && self.fonts[&font_id].lookup_glyph_index(c) == 0 {
@@ -1714,6 +1770,8 @@ impl Renderer {
         let choose_font = |c: char| {
             if fonts[&font_id].lookup_glyph_index(c) != 0 {
                 font_id
+            } else if inter_ready && fonts[&inter_id].lookup_glyph_index(c) != 0 {
+                inter_id
             } else if is_hangul(c) {
                 if hangul_ready { hangul_id } else { font_id }
             } else if color_first
@@ -1732,7 +1790,7 @@ impl Renderer {
             }
         };
         let font = &fonts[&font_id];
-        let line_height = size_f * style.line_height;
+        let line_height = layout_size * style.line_height;
         let baseline = font.horizontal_line_metrics(size_f).map_or(size_f, |m| {
             (line_height - m.ascent + m.descent) / 2. + m.ascent
         });
@@ -2006,14 +2064,33 @@ impl Renderer {
         }
         let frame = self.frame;
         let started = Instant::now();
-        let loaded = !self.textures.contains_key(&path);
-        let entry = self.textures.entry(path.clone()).or_insert_with(|| {
+        // Background filters change background pictures and photos, not icons or thumbnails;
+        // a theme's own artwork already has the theme's look.
+        let look = if !self.picture_look.is_plain() && rect.w >= 960. && is_background_picture(&path) {
+            let mut look = self.picture_look;
+            if is_theme_art(&path) {
+                look.theme = crate::model::PictureFilter::None;
+            }
+            look
+        } else {
+            crate::model::PictureLook::default()
+        };
+        let key = if look.is_plain() {
+            path.clone()
+        } else {
+            format!("{path}#{:?}{:?}{:?}{:?}", look.theme, look.tone, look.effect, look.vignette)
+        };
+        let loaded = !self.textures.contains_key(&key);
+        let entry = self.textures.entry(key).or_insert_with(|| {
             let decoded = match crate::preload::take(&path) {
                 Some(Some(image)) => Ok(image),
                 Some(None) | None => image::open(&path).map(image::DynamicImage::into_rgba8),
             };
             match decoded {
-                Ok(image) => Some(texture(image.width(), image.height(), image.as_raw())),
+                Ok(mut image) => {
+                    crate::picture_filter::apply_look(look, &mut image);
+                    Some(texture(image.width(), image.height(), image.as_raw()))
+                }
                 Err(error) => {
                     eprintln!("Artwork {path}: {error}");
                     None
@@ -2287,6 +2364,9 @@ impl Renderer {
             self.stats.font_antialiasing = "multisample vector coverage";
         }
         self.frame += 1;
+        if area.is_none() {
+            self.full_frame = self.frame;
+        }
         self.vertices.clear();
         self.batches.clear();
         self.clip = None;
@@ -2811,7 +2891,7 @@ impl Renderer {
                 .iter()
                 .filter_map(|(path, t)| {
                     t.as_ref()
-                        .filter(|t| t.frame != self.frame)
+                        .filter(|t| t.frame < self.full_frame)
                         .map(|t| (path.clone(), t.frame))
                 })
                 .collect();
@@ -3090,6 +3170,25 @@ impl Renderer {
     }
 }
 
+/// Built-in backgrounds, uploads and NAS pictures: the pictures background filters change.
+fn is_background_picture(path: &str) -> bool {
+    Path::new(path)
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|p| {
+            let p = p.to_string_lossy();
+            p == "wallpapers" || p.starts_with("custom-") || p.starts_with("nas-")
+        })
+}
+
+/// A theme's own background artwork.
+fn is_theme_art(path: &str) -> bool {
+    Path::new(path).file_name().is_some_and(|name| {
+        let name = name.to_string_lossy();
+        ["pixel-", "neon-", "c64-", "farm-"].iter().any(|prefix| name.starts_with(prefix))
+    })
+}
+
 // Noto Sans SC (font-cjk) has no Hangul syllables; these go to font-kr instead.
 // Keep in sync with is_hangul() in tools/font-weights.py, which builds font-kr.
 fn is_hangul(c: char) -> bool {
@@ -3146,7 +3245,9 @@ fn load_font(directory: &Path, id: u16) -> Result<Font, String> {
             .map_err(|e| format!("Emoji font {}: {e}", path.display()))?;
         return Font::from_bytes(bytes).map_err(|e| format!("Emoji font {}: {e}", path.display()));
     }
-    let name = if id >= 3000 {
+    let name = if id >= 5000 {
+        format!("font-theme-{}.ttf", id - 5000)
+    } else if id >= 3000 {
         format!("font-kr-{}.ttf", id - 3000)
     } else if id >= 2000 {
         format!("font-cjk-{}.ttf", id - 2000)

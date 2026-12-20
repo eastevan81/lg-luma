@@ -14,9 +14,18 @@ const SCROLL_BAR_HOLD: f32 = 1.4;
 pub const WIDGETS_SECTION: usize = 2;
 pub const SYSTEM_SECTION: usize = 3;
 pub const APPS_SECTION: usize = 4;
+/// Settings › Apps: tiles a row.
+pub const MANAGE_APPS_COLUMNS: usize = 4;
 pub const INPUTS_SECTION: usize = 5;
 pub const APPEARANCE_SECTION: usize = 6;
-pub const SECTION_COUNT: usize = 7;
+pub const SECTION_COUNT: usize = 8;
+
+/// The bottom edge of the settings menu's last row: the app drawer and the widget grid end here.
+pub fn menu_bottom() -> f32 {
+    164.8 + (SECTION_COUNT - 1) as f32 * 84. + 72.
+}
+/// Settings › Pictures: the gallery, the NAS and uploads from the phone.
+pub const PICTURES_SECTION: usize = 7;
 /// Appearance toggles: accent on focus rings, on focused buttons, on the greeting headline.
 pub const ACCENT_FOCUS_ROW: usize = 30;
 pub const ACCENT_NAV_ROW: usize = 31;
@@ -56,6 +65,24 @@ pub const CONNECT_WIDGETS_ROW: usize = 76;
 pub const GLASS_FROST_ROW: usize = 77;
 pub const SLIDE_FADE_ROW: usize = 78;
 pub const COLOR_EMOJI_ROW: usize = 79;
+pub const NOTES_ALIGN_ROW: usize = 80;
+/// Settings › Pictures › Gallery: opens the picture grid.
+pub const GALLERY_ROW: usize = 81;
+/// Settings › Appearance › Widget look › Theme filter (themes only).
+pub const THEME_FILTER_ROW: usize = 82;
+/// Settings › Background › Background filters › Vignette and Colour tone.
+pub const VIGNETTE_ROW: usize = 83;
+pub const TONE_ROW: usize = 84;
+/// Settings › Appearance › Display › Text size.
+pub const TEXT_SIZE_ROW: usize = 85;
+/// Settings › Appearance › Widget look › Themed app icons (themes only).
+pub const THEMED_ICONS_ROW: usize = 86;
+/// Settings › Background › Background filters › Effect.
+pub const EFFECT_ROW: usize = 87;
+/// How long the remote rests on a settings row before its tooltip shows.
+pub const TIP_DELAY: Duration = Duration::from_millis(1500);
+/// The text sizes to choose from, in percent.
+pub const TEXT_SIZES: [u8; 15] = [80, 85, 90, 95, 100, 105, 110, 115, 120, 125, 130, 135, 140, 145, 150];
 /// Appearance › Style.
 pub const STYLE_ROW: usize = 59;
 
@@ -89,6 +116,7 @@ pub const SETTINGS_ORDER: [usize; SECTION_COUNT] = [
     APPS_SECTION,
     INPUTS_SECTION,
     1,
+    PICTURES_SECTION,
     WIDGETS_SECTION,
     SYSTEM_SECTION,
     APPEARANCE_SECTION,
@@ -340,6 +368,8 @@ pub enum Group {
     Slideshow,
     Display,
     Phone,
+    /// Settings › Background › Background filters.
+    BackgroundFilters,
 }
 
 impl Group {
@@ -356,12 +386,15 @@ impl Group {
             Self::Slideshow => "slideshowGroup",
             Self::Display => "display",
             Self::Phone => "phoneWeb",
+            Self::BackgroundFilters => "backgroundFilters",
         }
     }
 
     pub fn section(self) -> usize {
         if Self::SYSTEM.contains(&self) {
             SYSTEM_SECTION
+        } else if self == Self::BackgroundFilters {
+            1
         } else {
             APPEARANCE_SECTION
         }
@@ -395,6 +428,8 @@ pub enum Subpage {
     InputIcons(String),
     /// Settings › Backgrounds › NAS pictures, showing this folder ("" is the start folder).
     Nas(String),
+    /// Settings › Pictures › Gallery: every picture to choose from.
+    Gallery,
     WeatherLocation,
     Temperature,
     WeatherStyle,
@@ -488,6 +523,12 @@ pub struct State {
     /// The page and scroll the scroll bar last saw, and when it last changed.
     scroll_seen: (f32, usize, Option<Subpage>),
     scroll_shown: Option<Instant>,
+    /// The settings row the remote rests on, and since when: its tooltip shows after a while.
+    tip_focus: Option<(Target, Instant)>,
+    pub tip_shown: bool,
+    /// The C64 theme's blinking cursor: whether it shows right now.
+    pub cursor_on: bool,
+    cursor_started: Instant,
     input_status_visibility: std::collections::BTreeMap<String, f32>,
     pub overlay: Option<Overlay>,
     pub moving: Option<String>,
@@ -601,6 +642,10 @@ impl State {
             drawer_updated: Instant::now(),
             scroll_seen: (0., 0, None),
             scroll_shown: None,
+            tip_focus: None,
+            tip_shown: false,
+            cursor_on: true,
+            cursor_started: Instant::now(),
             input_status_visibility: std::collections::BTreeMap::new(),
             overlay: None,
             moving: None,
@@ -756,6 +801,33 @@ impl State {
                 self.scroll_shown = Some(now);
                 self.dirty = true;
             }
+        }
+        // The C64 theme's cursor blinks, as on the real screen; steady with reduced motion.
+        if self.preferences.ui_style == crate::model::UiStyle::C64 && self.slideshow.is_none() {
+            let on = self.preferences.reduced_motion
+                || (now.duration_since(self.cursor_started).as_millis() / 530) % 2 == 0;
+            if on != self.cursor_on {
+                self.cursor_on = on;
+                self.dirty = true;
+            }
+        }
+        // A tooltip once the remote rests on a settings row.
+        if self.page == Page::Settings && self.overlay.is_none() && !self.pointer {
+            if self.tip_focus.as_ref().is_none_or(|(target, _)| *target != self.focus) {
+                if self.tip_shown {
+                    self.dirty = true;
+                }
+                self.tip_focus = Some((self.focus.clone(), now));
+                self.tip_shown = false;
+            } else if !self.tip_shown
+                && self.tip_focus.as_ref().is_some_and(|(_, since)| now.duration_since(*since) >= TIP_DELAY)
+            {
+                self.tip_shown = true;
+                self.dirty = true;
+            }
+        } else if self.tip_focus.take().is_some() && self.tip_shown {
+            self.tip_shown = false;
+            self.dirty = true;
         }
         if let Some(shown) = self.scroll_shown {
             self.dirty = true;
@@ -1109,7 +1181,10 @@ impl State {
     }
 
     pub fn content_viewport(&self) -> Rect {
-        Rect::new(64., 108.8, 1792., 1080. - 108.8)
+        // The app drawer ends level with the settings menu's last row, so it lines up with
+        // the other pages; a section added to the menu moves it down with it.
+        let bottom = if self.page == Page::Apps { menu_bottom() } else { 1080. };
+        Rect::new(64., 108.8, 1792., bottom - 108.8)
     }
 
     /// How visible the settings scroll bar is: shown after a scroll or a page change, then
@@ -1125,8 +1200,7 @@ impl State {
 
     /// The settings page's scroll range: its top, its visible height and how far it scrolls.
     pub fn scroll_range(&self, controls: &[Control]) -> (f32, f32, f32) {
-        let backgrounds =
-            self.page == Page::Settings && self.section == 1 && self.subpage.is_none();
+        let backgrounds = self.backgrounds_page();
         let bottom = self.scroll_bottom();
         let max = controls
             .iter()
@@ -1146,6 +1220,7 @@ impl State {
         viewport.y + viewport.h
             - if self.page == Page::Settings {
                 if self.subpage == Some(Subpage::Language)
+                    || self.subpage == Some(Subpage::Gallery)
                     || ((self.section == 1 || self.section == APPS_SECTION)
                         && self.subpage.is_none())
                 {
@@ -1223,8 +1298,11 @@ impl State {
         self.app_settings_viewport()
     }
 
+    /// The Background page, and the Gallery: both scroll as a whole inside their clip.
     fn backgrounds_page(&self) -> bool {
-        self.page == Page::Settings && self.section == 1 && self.subpage.is_none()
+        self.page == Page::Settings
+            && ((self.section == 1 && self.subpage.is_none())
+                || self.subpage == Some(Subpage::Gallery))
     }
 
     pub fn attributions_viewport(&self) -> Rect {
@@ -1293,8 +1371,7 @@ impl State {
             }
             return false;
         }
-        let backgrounds =
-            self.page == Page::Settings && self.section == 1 && self.subpage.is_none();
+        let backgrounds = self.backgrounds_page();
         if self.managing_apps()
             && position.is_some_and(|(x, y)| !self.app_settings_viewport().contains(x, y))
         {
@@ -1674,10 +1751,23 @@ impl State {
     /// picture is requested from the NAS worker (the returned effect).
     pub fn pick_wallpaper(&mut self, now: u64) -> Vec<Effect> {
         use crate::model::WallpaperSource;
+        if self.preferences.wallpaper_source == WallpaperSource::Colour {
+            return vec![];
+        }
+        // Theme art: the theme's next own picture.
+        let art = self.preferences.ui_style.theme_art();
+        if self.preferences.wallpaper_source == WallpaperSource::Theme && !art.is_empty() {
+            let at = art.iter().position(|id| *id == self.preferences.gradient_style);
+            let next = art[at.map_or(0, |at| (at + 1) % art.len())];
+            self.preferences.gradient_style = next.to_owned();
+            self.preferences.wallpaper_changed = now;
+            self.dirty = true;
+            return vec![Effect::Save];
+        }
         let nas = self.preferences.webdav.configured()
             && !self.nas_busy
             && match self.preferences.wallpaper_source {
-                WallpaperSource::Tv => false,
+                WallpaperSource::Tv | WallpaperSource::Theme | WallpaperSource::Colour => false,
                 WallpaperSource::Nas => true,
                 WallpaperSource::Mixed => {
                     self.wallpapers.is_empty() || crate::wallpaper_cycle::coin()
@@ -1961,20 +2051,51 @@ impl State {
             .collect()
     }
 
-    /// The Backgrounds page's rows, top to bottom.
-    pub fn background_rows() -> [Target; 10] {
+    /// A theme brings its own built-in background; leaving themes returns to Midnight.
+    fn apply_theme_art(&mut self) {
+        let art = self.preferences.ui_style.theme_art();
+        let current = self.preferences.gradient_style.as_str();
+        let themed = crate::model::UiStyle::ALL
+            .iter()
+            .any(|style| style.theme_art().contains(&current));
+        if let Some(first) = art.first() {
+            if !art.contains(&current) {
+                self.preferences.gradient_style = (*first).to_owned();
+            }
+        } else if themed {
+            self.preferences.gradient_style = "midnight".to_owned();
+        }
+    }
+
+    /// The Background page's rows, top to bottom: what Home shows.
+    pub fn background_rows() -> [Target; 6] {
         [
             Target::WallpaperSource,
             Target::WallpaperFit,
             Target::WallpaperCycle,
             Target::NextWallpaper,
-            Target::WallpaperGradient,
+            Target::Group(Group::BackgroundFilters),
             Target::BackgroundColour,
+        ]
+    }
+
+    /// The Pictures page's rows, top to bottom: where pictures come from.
+    pub fn pictures_rows() -> [Target; 5] {
+        [
+            Target::Setting(GALLERY_ROW),
             Target::NasBrowse,
             Target::NasRefresh,
             Target::Setting(NAS_POOL_ROW),
             Target::UploadWallpaper,
         ]
+    }
+
+    fn pictures_page(&self) -> bool {
+        self.page == Page::Settings && self.section == PICTURES_SECTION && self.subpage.is_none()
+    }
+
+    fn gallery_page(&self) -> bool {
+        self.page == Page::Settings && self.subpage == Some(Subpage::Gallery)
     }
 
     /// The default colour's place among the gradient styles.
@@ -2009,7 +2130,10 @@ impl State {
         self.nas_browse_clamp();
         if refreshing
             && ok
-            && self.preferences.wallpaper_source != crate::model::WallpaperSource::Tv
+            && matches!(
+                self.preferences.wallpaper_source,
+                crate::model::WallpaperSource::Nas | crate::model::WallpaperSource::Mixed
+            )
         {
             let effects = self.pick_wallpaper(unix_now());
             self.deferred.extend(effects);
@@ -2041,11 +2165,18 @@ impl State {
         };
         if gone {
             let gallery = self.gallery_targets();
+            // Nothing left to show: back to the Pictures page.
+            if gallery.is_empty() && self.subpage == Some(Subpage::Gallery) {
+                self.subpage = None;
+                self.scroll = 0.;
+                self.focus = Target::Setting(GALLERY_ROW);
+                return;
+            }
             self.focus = match self.focus {
                 Target::Background(_) => gallery.first().cloned(),
                 _ => gallery.last().cloned(),
             }
-            .unwrap_or(Target::BackgroundColour);
+            .unwrap_or(Target::Setting(GALLERY_ROW));
         }
     }
 
@@ -2152,6 +2283,7 @@ impl State {
     fn section_entry(&self) -> Target {
         match self.section {
             1 => Target::WallpaperSource,
+            PICTURES_SECTION => Target::Setting(GALLERY_ROW),
             WIDGETS_SECTION => Target::WidgetAdd,
             INPUTS_SECTION => self
                 .inventory
@@ -2270,6 +2402,7 @@ impl State {
             Some(Subpage::AppDrawer) => Target::Setting(13),
             Some(Subpage::RecentApps) => Target::Setting(12),
             Some(Subpage::Nas(_)) => Target::NasBrowse,
+            Some(Subpage::Gallery) => Target::Setting(GALLERY_ROW),
             None => Target::Sidebar(self.section),
         };
         self.scroll = 0.;
@@ -2532,12 +2665,19 @@ impl State {
                 let apps = self.apps();
                 if let Some(index) = apps.iter().position(|app| &app.id == id) {
                     let target = match direction {
-                        Direction::Left if index % 3 == 0 => Target::Sidebar(APPS_SECTION),
+                        Direction::Left if index % MANAGE_APPS_COLUMNS == 0 => {
+                            Target::Sidebar(APPS_SECTION)
+                        }
                         Direction::Left => Target::App(apps[index - 1].id.clone()),
-                        Direction::Up if index < 3 => Target::SettingsMenu,
-                        Direction::Up => Target::App(apps[index - 3].id.clone()),
-                        Direction::Down if (index / 3 + 1) * 3 < apps.len() => {
-                            Target::App(apps[(index + 3).min(apps.len() - 1)].id.clone())
+                        Direction::Up if index < MANAGE_APPS_COLUMNS => Target::SettingsMenu,
+                        Direction::Up => Target::App(apps[index - MANAGE_APPS_COLUMNS].id.clone()),
+                        Direction::Down
+                            if (index / MANAGE_APPS_COLUMNS + 1) * MANAGE_APPS_COLUMNS
+                                < apps.len() =>
+                        {
+                            Target::App(
+                                apps[(index + MANAGE_APPS_COLUMNS).min(apps.len() - 1)].id.clone(),
+                            )
                         }
                         Direction::Right => {
                             Target::App(apps[(index + 1).min(apps.len() - 1)].id.clone())
@@ -3025,40 +3165,51 @@ impl State {
                 }
                 return vec![];
             }
-            if self.backgrounds_page() && self.overlay.is_none() {
-                let rows = Self::background_rows();
-                let gallery = self.gallery_targets();
-                if let Some(index) = rows.iter().position(|row| *row == self.focus) {
-                    match direction {
-                        Direction::Up if index == 0 => self.focus(Target::SettingsMenu, controls),
-                        Direction::Up => self.focus(rows[index - 1].clone(), controls),
-                        Direction::Down if index + 1 < rows.len() => {
-                            self.focus(rows[index + 1].clone(), controls)
-                        }
-                        Direction::Down => {
-                            if let Some(first) = gallery.first() {
-                                self.focus(first.clone(), controls);
-                            }
-                        }
-                        Direction::Right if self.focus == Target::BackgroundColour => {
-                            return self.activate();
-                        }
-                        Direction::Left => self.focus(Target::Sidebar(1), controls),
-                        Direction::Right if self.focus == Target::NasBrowse => {
-                            return self.activate();
-                        }
-                        Direction::Right => {}
+            let page_rows: Option<(Vec<Target>, usize)> = if self.overlay.is_some() {
+                None
+            } else if self.backgrounds_page() {
+                Some((Self::background_rows().to_vec(), 1))
+            } else if self.pictures_page() {
+                Some((Self::pictures_rows().to_vec(), PICTURES_SECTION))
+            } else {
+                None
+            };
+            if let Some((rows, section)) = page_rows
+                && let Some(index) = rows.iter().position(|row| *row == self.focus)
+            {
+                match direction {
+                    Direction::Up if index == 0 => self.focus(Target::SettingsMenu, controls),
+                    Direction::Up => self.focus(rows[index - 1].clone(), controls),
+                    Direction::Down if index + 1 < rows.len() => {
+                        self.focus(rows[index + 1].clone(), controls)
                     }
-                    return vec![];
+                    Direction::Down => {}
+                    Direction::Right
+                        if matches!(
+                            self.focus,
+                            Target::BackgroundColour
+                                | Target::Group(_)
+                                | Target::NasBrowse
+                                | Target::Setting(GALLERY_ROW)
+                        ) =>
+                    {
+                        return self.activate();
+                    }
+                    Direction::Left => self.focus(Target::Sidebar(section), controls),
+                    Direction::Right => {}
                 }
+                return vec![];
+            }
+            if self.gallery_page() && self.overlay.is_none() {
+                let gallery = self.gallery_targets();
                 if let Some(index) = gallery.iter().position(|target| *target == self.focus) {
                     let next = match direction {
-                        Direction::Left if index % 3 == 0 => Some(Target::Sidebar(1)),
+                        Direction::Left if index % 3 == 0 => None,
                         Direction::Left => Some(gallery[index - 1].clone()),
                         Direction::Right if index + 1 < gallery.len() => {
                             Some(gallery[index + 1].clone())
                         }
-                        Direction::Up if index < 3 => Some(Target::UploadWallpaper),
+                        Direction::Up if index < 3 => None,
                         Direction::Up => Some(gallery[index - 3].clone()),
                         Direction::Down if (index / 3 + 1) * 3 < gallery.len() => {
                             Some(gallery[(index + 3).min(gallery.len() - 1)].clone())
@@ -3085,6 +3236,10 @@ impl State {
                     self.focus,
                     Target::Nav(_) | Target::Sidebar(_) | Target::TvSettings
                 )
+                // Inside a grid of colours, Left moves along the row until its first one.
+                && !matches!(self.focus, Target::Accent(index)
+                    if index != 0 && index != crate::appearance::SOLIDS.len() + 1)
+                && !matches!(self.focus, Target::Colour(index) if index % COLOUR_COLUMNS != 0)
             {
                 if let Target::Background(index) = self.focus {
                     if index % 3 != 0 { /* left follows gallery order */
@@ -3893,6 +4048,7 @@ impl State {
                     Group::Slideshow => Target::Setting(SLIDESHOW_ROW),
                     Group::Display => Target::Setting(RESOLUTION_ROW),
                     Group::Phone => Target::Setting(PHONE_LINK_ROW),
+                    Group::BackgroundFilters => Target::WallpaperGradient,
                 };
                 self.scroll = 0.;
                 self.panel_started = (!self.preferences.reduced_motion).then(Instant::now);
@@ -4244,7 +4400,7 @@ impl State {
                     }
                     HOME_ASSISTANT_ROW => {
                         self.home_assistant_toggle = true;
-                        if self.phone.home_assistant.is_empty() && !self.preferences.phone_link {
+                        if self.phone.home_assistant_key().is_empty() && !self.preferences.phone_link {
                             self.preferences.phone_link = true;
                             return vec![Effect::Save];
                         }
@@ -4281,6 +4437,21 @@ impl State {
                     WIDGET_SHADOW_ROW => {
                         self.preferences.widget_shadow = self.preferences.widget_shadow.next()
                     }
+                    THEME_FILTER_ROW => {
+                        self.preferences.theme_filter = !self.preferences.theme_filter
+                    }
+                    THEMED_ICONS_ROW => {
+                        self.preferences.themed_icons = !self.preferences.themed_icons
+                    }
+                    VIGNETTE_ROW => {
+                        self.preferences.wallpaper_vignette = self.preferences.wallpaper_vignette.next()
+                    }
+                    TONE_ROW => {
+                        self.preferences.wallpaper_tone = self.preferences.wallpaper_tone.next()
+                    }
+                    EFFECT_ROW => {
+                        self.preferences.wallpaper_effect = self.preferences.wallpaper_effect.next()
+                    }
                     CONNECT_WIDGETS_ROW => {
                         self.preferences.connect_widgets = !self.preferences.connect_widgets
                     }
@@ -4299,6 +4470,13 @@ impl State {
                     }
                     RESOLUTION_ROW => {
                         self.preferences.resolution_4k = !self.preferences.resolution_4k
+                    }
+                    TEXT_SIZE_ROW => {
+                        let index = TEXT_SIZES
+                            .iter()
+                            .position(|size| *size == self.preferences.text_size)
+                            .map_or(4, |index| (index + 1) % TEXT_SIZES.len());
+                        self.preferences.text_size = TEXT_SIZES[index];
                     }
                     SLIDESHOW_ROW => {
                         let all = crate::model::SLIDESHOW_AFTER;
@@ -4383,6 +4561,28 @@ impl State {
                         return vec![];
                     }
                     NOTES_ALL_ROW => self.preferences.notes_all = !self.preferences.notes_all,
+                    GALLERY_ROW => {
+                        self.subpage = Some(Subpage::Gallery);
+                        self.scroll = 0.;
+                        self.pointer = false;
+                        self.focus = self
+                            .gallery_targets()
+                            .into_iter()
+                            .find(|target| match target {
+                                Target::Background(index) => {
+                                    self.background_id(*index)
+                                        == Some(self.preferences.background.as_str())
+                                }
+                                _ => false,
+                            })
+                            .or_else(|| self.gallery_targets().first().cloned())
+                            .unwrap_or(Target::Setting(GALLERY_ROW));
+                        self.panel_started = (!self.preferences.reduced_motion).then(Instant::now);
+                        return vec![];
+                    }
+                    NOTES_ALIGN_ROW => {
+                        self.preferences.notes_right = !self.preferences.notes_right
+                    }
                     NOTES_TEXT_ROW => {
                         self.preferences.notes_text = (self.preferences.notes_text + 1) % 4
                     }
@@ -4543,21 +4743,26 @@ impl State {
                 return vec![Effect::Save];
             }
             Target::WallpaperGradient => {
-                // On, then subtle (for uploaded photos), then off.
+                // Off, subtle, medium, strong, off again.
                 let preferences = &mut self.preferences;
                 match (
                     preferences.wallpaper_gradient,
                     preferences.subtle_photo_gradient,
                 ) {
-                    (true, false) => {
-                        preferences.subtle_photo_gradient = true;
-                        return vec![Effect::Save, Effect::PrepareSubtleWallpapers];
-                    }
-                    (true, true) => preferences.wallpaper_gradient = false,
                     (false, _) => {
                         preferences.wallpaper_gradient = true;
-                        preferences.subtle_photo_gradient = false;
+                        preferences.subtle_photo_gradient = true;
+                        preferences.gradient_medium = false;
+                        return vec![Effect::Save, Effect::PrepareSubtleWallpapers];
                     }
+                    (true, true) if !preferences.gradient_medium => {
+                        preferences.gradient_medium = true;
+                    }
+                    (true, true) => {
+                        preferences.subtle_photo_gradient = false;
+                        preferences.gradient_medium = false;
+                    }
+                    (true, false) => preferences.wallpaper_gradient = false,
                 }
                 return vec![Effect::Save];
             }
@@ -4667,6 +4872,7 @@ impl State {
                         let style = crate::model::UiStyle::ALL
                             [index.min(crate::model::UiStyle::ALL.len() - 1)];
                         self.preferences.ui_style = style;
+                        self.apply_theme_art();
                         // Closing restores the style the page holds: now this one.
                         self.subpage = Some(Subpage::Style(style));
                     }
@@ -4748,7 +4954,8 @@ impl State {
                         | Subpage::Weather
                         | Subpage::Shortcuts
                         | Subpage::Attributions
-                        | Subpage::Nas(_),
+                        | Subpage::Nas(_)
+                        | Subpage::Gallery,
                     ) => {
                         return vec![];
                     }

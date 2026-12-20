@@ -22,6 +22,7 @@ fn inputs_have_their_own_sidebar_section_directly_below_apps() {
             APPS_SECTION,
             INPUTS_SECTION,
             1,
+            crate::state::PICTURES_SECTION,
             WIDGETS_SECTION,
             crate::state::SYSTEM_SECTION,
             crate::state::APPEARANCE_SECTION
@@ -732,7 +733,7 @@ fn drawer_has_a_compact_gap_even_with_legacy_caption_preferences() {
             .filter(|control| matches!(control.target, Target::App(_)))
             .map(|control| control.rect.y + control.rect.h)
             .fold(0., f32::max);
-        assert!((1080. - last_bottom - 24.).abs() < 0.001);
+        assert!((crate::state::menu_bottom() - last_bottom - 24.).abs() < 0.001);
     }
 }
 
@@ -886,20 +887,21 @@ fn app_settings_gallery_navigates_three_columns_and_opens_existing_popup() {
         .filter(|control| matches!(control.target, Target::App(_)))
         .collect();
     assert_eq!(cards.len(), state.inventory.apps.len());
-    assert_eq!(cards[0].rect.w, 360.);
-    assert_eq!(cards[0].rect.y, cards[2].rect.y);
-    assert!(cards[3].rect.y > cards[0].rect.y);
+    // Four smaller cards a row, named below like the app drawer.
+    assert_eq!(cards[0].rect.w, 265.);
+    assert_eq!(cards[0].rect.y, cards[3].rect.y);
+    assert!(cards[4].rect.y > cards[0].rect.y);
     state.direction(Direction::Right, &rendered.controls);
     assert_eq!(state.focus, Target::App(ids[1].clone()));
     assert!(state.overlay.is_none());
     state.direction(Direction::Down, &rendered.controls);
-    assert_eq!(state.focus, Target::App(ids[4].clone()));
+    assert_eq!(state.focus, Target::App(ids[5].clone()));
     state.activate();
     assert_eq!(state.focus, Target::OpenApp);
     assert!(matches!(state.overlay, Some(Overlay::Options { .. })));
     state.back();
-    assert_eq!(state.focus, Target::App(ids[4].clone()));
-    state.focus = Target::App(ids[3].clone());
+    assert_eq!(state.focus, Target::App(ids[5].clone()));
+    state.focus = Target::App(ids[4].clone());
     state.direction(Direction::Left, &controls(&state));
     assert_eq!(state.focus, Target::Sidebar(APPS_SECTION));
 }
@@ -916,7 +918,7 @@ fn app_gallery_clips_pointer_hits_and_reveals_remote_focus_without_scrolling_sid
         .iter()
         .find(|control| control.target == Target::App("netflix".into()))
         .unwrap();
-    assert_eq!(first.rect.h, 202.5);
+    assert_eq!(first.rect.h, 149.);
     assert!(rendered.draw.iter().any(|draw| matches!(draw,
         Draw::TintedImage(path, rect, ..) if path.ends_with("eye-off.lvec") && first.rect.contains(rect.x, rect.y))));
     state.wheel_scroll(&rendered.controls, Some((300., 500.)), 0, -3);
