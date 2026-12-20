@@ -14,18 +14,18 @@
       "iconUri": "https://raw.githubusercontent.com/eastevan81/lg-luma/main/repo/app-icon-large.png",
       "manifest": {
         "id": "com.east.luma",
-        "version": "3.18.0",
+        "version": "3.25.0",
         "type": "native",
         "title": "LumaEast",
         "appDescription": "A remote-first native webOS launcher.",
         "iconUri": "https://raw.githubusercontent.com/eastevan81/lg-luma/main/repo/app-icon-large.png",
         "sourceUrl": "https://github.com/eastevan81/lg-luma",
         "rootRequired": true,
-        "ipkUrl": "https://raw.githubusercontent.com/eastevan81/lg-luma/main/repo/com.east.luma_3.18.0_arm.ipk",
+        "ipkUrl": "https://raw.githubusercontent.com/eastevan81/lg-luma/main/repo/com.east.luma_3.25.0_arm.ipk",
         "ipkHash": {
-          "sha256": "0953b1aecb02cf55ac229545d8930fd19a42c37ebd5b2678dfb5468210df190d"
+          "sha256": "615cec7eeeb6d339e2ead2bfb0aebe0a7694461d30a36f3a368a8803564027d7"
         },
-        "ipkSize": 32621730
+        "ipkSize": 41263560
       }
     }
   ]
